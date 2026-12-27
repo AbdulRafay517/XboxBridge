@@ -18,6 +18,7 @@
     <Compile Include="..\..\src\XboxBridge.App\Shared\LibraryWork.cs" Link="App\LibraryWork.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Shared\Notice.cs" Link="App\Notice.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Shared\ProblemMessages.cs" Link="App\ProblemMessages.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Shared\DialogTurns.cs" Link="App\DialogTurns.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Shared\FolderList.cs" Link="App\FolderList.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Shared\ListExtensions.cs" Link="App\ListExtensions.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Shared\LogExtensions.cs" Link="App\LogExtensions.cs" />

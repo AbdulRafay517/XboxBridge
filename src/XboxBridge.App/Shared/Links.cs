@@ -11,8 +11,8 @@ public static class Links
     public const string Project = "https://github.com/AbdulRafay517/XboxBridge";
     public const string Releases = Project + "/releases";
 
-    // A web page, a page in the Store or a folder.
-    public static async Task OpenAsync(string target)
+    // A web page, a page in the Store or a folder. A dialog shows a failure itself, since it covers the window.
+    public static async Task OpenAsync(string target, Notify? tellInstead = null)
     {
         try
         {
@@ -25,7 +25,7 @@ public static class Links
         {
             Log.Warning("Opening a link failed: {ErrorType}", e.GetType().Name);
             Log.Debug(e, "Opening a link failed");
-            App.Services.GetRequiredService<Notify>()(new Notice(NoticeKind.Error, $"Windows could not open {target}"));
+            (tellInstead ?? App.Services.GetRequiredService<Notify>())(new Notice(NoticeKind.Error, $"Windows could not open {target}"));
         }
     }
 }

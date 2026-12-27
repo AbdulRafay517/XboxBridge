@@ -49,36 +49,21 @@ public sealed partial class MyGamesPage : Page, IMessagePlace
         }
     }
 
-    // Until it is saved or the user cancels the form, what they typed is kept.
     private async void Edit_Click(object sender, RoutedEventArgs e)
     {
         XamlRoot root = XamlRoot; // the user may be on another page by the time saving fails
-        MyGameRow row = (MyGameRow)((FrameworkElement)sender).Tag;
-        GameDraft? draft = row.ToDraft();
-        Notice? problem = null;
-        while (true)
-        {
-            draft = await Dialogs.AskAsync(() => GameFormDialog.ShowAsync(root, draft, [], row.CoverFile, problem));
-            if (draft is null)
+        bool isClick = true;
+        await ViewModel.EditInFormAsync(
+            (MyGameRow)((FrameworkElement)sender).Tag,
+            form =>
             {
-                return;
-            }
-
-            problem = null;
-            if (!await Dialogs.ConfirmAsync(
-                root, $"Save changes to \u201C{draft.Title}\u201D?", XboxAppNotes.BeforeChange, "Save"))
-            {
-                continue;
-            }
-
-            problem = await ViewModel.EditAsync(row, draft);
-            if (problem is null)
-            {
-                return;
-            }
-
-            row = ViewModel.Find(row.Id) ?? row;
-        }
+                Task<GameDraft?> Show() => GameFormDialog.ShowAsync(root, form.Draft, [], form.CoverFile, form.Problem);
+                Task<GameDraft?> answer = isClick ? Dialogs.AskAsync(Show) : Dialogs.AskInTurnAsync(Show);
+                isClick = false;
+                return answer;
+            },
+            draft => Dialogs.ConfirmInTurnAsync(
+                root, $"Save changes to \u201C{draft.Title}\u201D?", XboxAppNotes.BeforeChange, "Save"));
     }
 
     private async void Remove_Click(object sender, RoutedEventArgs e)

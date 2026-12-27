@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using XboxBridge.App.Shared;
@@ -43,7 +42,7 @@ public sealed partial class GameFormDialog : ContentDialog
         Title = existing is null ? "Add a game" : "Edit game";
         PrimaryButtonText = existing is null ? "Add to list" : "Save";
         ShowExecutable();
-        ShowMessage(ViewModel.Message);
+        MessageBar.Show(ViewModel.Message);
         Fit();
     }
 
@@ -133,7 +132,7 @@ public sealed partial class GameFormDialog : ContentDialog
                 ShowExecutable();
                 break;
             case nameof(ViewModel.Message):
-                ShowMessage(ViewModel.Message);
+                MessageBar.Show(ViewModel.Message);
                 break;
         }
     }
@@ -157,27 +156,6 @@ public sealed partial class GameFormDialog : ContentDialog
             HomePreview.Source = image;
             return Task.CompletedTask;
         });
-
-    private void ShowMessage(Notice? notice)
-    {
-        // Narrator announces the bar when it opens, so a new message has to open it again.
-        MessageBar.IsOpen = false;
-        MessageBar.Visibility = notice is null ? Visibility.Collapsed : Visibility.Visible;
-        if (notice is null)
-        {
-            return;
-        }
-
-        FrameworkElementAutomationPeer.CreatePeerForElement(MessageBar);
-        MessageBar.Severity = notice.Kind switch
-        {
-            NoticeKind.Error => InfoBarSeverity.Error,
-            NoticeKind.Warning => InfoBarSeverity.Warning,
-            _ => InfoBarSeverity.Informational,
-        };
-        MessageBar.Message = notice.Text;
-        MessageBar.IsOpen = true;
-    }
 
     private async void Save_Click(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {

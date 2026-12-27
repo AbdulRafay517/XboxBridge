@@ -67,8 +67,7 @@ public sealed partial class ApiKeyBox : UserControl
             Key.ForgetResult();
         }
 
-        SaveButton.IsEnabled = HasText;
-        TestButton.IsEnabled = HasText || Key.HasKey;
+        Key.IsTyped = HasText;
         Typed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -87,5 +86,5 @@ public sealed partial class ApiKeyBox : UserControl
 
     private async void Remove_Click(object sender, RoutedEventArgs e) => await Key.RemoveAsync();
 
-    private async void GetKey_Click(object sender, RoutedEventArgs e) => await Links.OpenAsync(Links.SteamGridDbKey);
+    private async void GetKey_Click(object sender, RoutedEventArgs e) => await Links.OpenAsync(Links.SteamGridDbKey, Key.Tell);
 }

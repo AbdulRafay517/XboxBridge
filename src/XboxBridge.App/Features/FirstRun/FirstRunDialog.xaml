@@ -15,8 +15,13 @@
     SecondaryButtonText="Skip"
     Style="{StaticResource DefaultContentDialogStyle}">
 
-    <Grid MinWidth="440">
-        <StackPanel x:Name="FolderStep" Spacing="12">
+    <Grid MinWidth="440" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <InfoBar x:Name="MessageBar" Visibility="Collapsed" />
+        <StackPanel x:Name="FolderStep" Grid.Row="1" Spacing="12">
             <TextBlock Text="XboxBridge adds your PC games to the Xbox app, with covers. Choose the folder that holds them, with one folder for each game inside." TextWrapping="Wrap" />
             <Button
                 x:Name="ChooseButton"
@@ -27,6 +32,7 @@
         </StackPanel>
         <StackPanel
             x:Name="KeyStep"
+            Grid.Row="1"
             Spacing="12"
             Visibility="Collapsed">
             <TextBlock Text="A free SteamGridDB key gives better covers and matches. Sign in there, copy your API key and paste it here. You can also do this later in Settings; until then, covers come from Steam." TextWrapping="Wrap" />

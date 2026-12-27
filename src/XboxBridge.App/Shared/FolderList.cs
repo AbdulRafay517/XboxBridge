@@ -9,6 +9,9 @@ public sealed record GameFolder(string Path, bool IsMissing);
 // The folders to scan. One for the whole app, because several pages show them.
 public sealed partial class FolderList(StateStore state, Notify notify, ILogger<FolderList> log) : ObservableObject
 {
+    // Set while a dialog covers the window, so that messages do not appear behind it.
+    public Notify? TellInstead { get; set; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasAny))]
     public partial IReadOnlyList<GameFolder> Items { get; private set; } = [];
@@ -32,7 +35,7 @@ public sealed partial class FolderList(StateStore state, Notify notify, ILogger<
         string folder = Path.TrimEndingDirectorySeparator(path);
         if (Items.Any(known => IsSame(known.Path, folder)))
         {
-            notify(new Notice(NoticeKind.Info, "That folder is already in the list."));
+            Tell(new Notice(NoticeKind.Info, "That folder is already in the list."));
             return;
         }
 
@@ -50,7 +53,7 @@ public sealed partial class FolderList(StateStore state, Notify notify, ILogger<
             await ShowAsync();
             if (state.IsReadOnly)
             {
-                notify(new Notice(
+                Tell(new Notice(
                     NoticeKind.Warning,
                     "A newer version of XboxBridge saved your settings, so this change is forgotten when you close the app."));
             }
@@ -68,8 +71,10 @@ public sealed partial class FolderList(StateStore state, Notify notify, ILogger<
     private void Report(Exception e, string action)
     {
         log.LogFailure(e, action);
-        notify(new Notice(NoticeKind.Error, ProblemMessages.Describe(e)));
+        Tell(new Notice(NoticeKind.Error, ProblemMessages.Describe(e)));
     }
+
+    private void Tell(Notice notice) => (TellInstead ?? notify)(notice);
 
     private static bool IsSame(string first, string second) => first.Equals(second, StringComparison.OrdinalIgnoreCase);
 }

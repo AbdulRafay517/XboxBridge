@@ -147,7 +147,13 @@ public sealed partial class MainWindow : Window
 
     private async void RestartXboxApp_Click(object sender, RoutedEventArgs e)
     {
-        ((Button)sender).IsEnabled = false;
+        Button button = (Button)sender;
+        if (!await Dialogs.ConfirmRestartAsync(button.XamlRoot))
+        {
+            return;
+        }
+
+        button.IsEnabled = false;
         await _xboxApp.RestartAsync();
     }
 
@@ -236,7 +242,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        await Dialogs.AskAsync(async () => await new FirstRunDialog(root).ShowAsync());
+        bool isShown = await Dialogs.AskAsync(async () =>
+        {
+            await new FirstRunDialog(root).ShowAsync();
+            return true;
+        });
+        if (!isShown)
+        {
+            return; // next time, then
+        }
+
         await _firstRun.FinishAsync();
         if (_addGames.CanScan)
         {

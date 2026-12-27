@@ -18,11 +18,19 @@ public sealed partial class FirstRunDialog : ContentDialog
         InitializeComponent();
     }
 
-    private void Dialog_Opened(ContentDialog sender, ContentDialogOpenedEventArgs args) =>
+    private void Dialog_Opened(ContentDialog sender, ContentDialogOpenedEventArgs args)
+    {
         _folders.PropertyChanged += Folders_PropertyChanged;
+        _folders.TellInstead = ShowMessage;
+    }
 
-    private void Dialog_Closed(ContentDialog sender, ContentDialogClosedEventArgs args) =>
+    private void Dialog_Closed(ContentDialog sender, ContentDialogClosedEventArgs args)
+    {
         _folders.PropertyChanged -= Folders_PropertyChanged;
+        _folders.TellInstead = null;
+    }
+
+    private void ShowMessage(Notice? notice) => MessageBar.Show(notice);
 
     private void Folders_PropertyChanged(object? sender, PropertyChangedEventArgs e) => ShowWhatIsPossible();
 
@@ -38,6 +46,7 @@ public sealed partial class FirstRunDialog : ContentDialog
         }
 
         _isPicking = true;
+        ShowMessage(null);
         try
         {
             if (await Pickers.PickFolderAsync(XamlRoot) is { } folder)
@@ -84,6 +93,7 @@ public sealed partial class FirstRunDialog : ContentDialog
     private void ShowKeyStep()
     {
         _isAtKey = true;
+        ShowMessage(null);
         Title = "Get better covers";
         PrimaryButtonText = "Finish";
         FolderStep.Visibility = Visibility.Collapsed;

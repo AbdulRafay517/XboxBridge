@@ -15,12 +15,21 @@ public sealed partial class SteamGridDbKey(StateStore state, HttpClient http, IL
     private readonly LatestOnly _tests = new();
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanRemove))]
+    [NotifyPropertyChangedFor(nameof(CanRemove), nameof(CanTest))]
     public partial bool HasKey { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanRemove))]
+    [NotifyPropertyChangedFor(nameof(CanRemove), nameof(CanSaveTyped))]
     public partial bool CanSave { get; private set; }
+
+    // Whether the box has text, not the text itself.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSaveTyped), nameof(CanTest))]
+    public partial bool IsTyped { get; set; }
+
+    public bool CanSaveTyped => CanSave && IsTyped;
+
+    public bool CanTest => HasKey || IsTyped;
 
     public bool CanRemove => HasKey && CanSave;
 
@@ -45,6 +54,8 @@ public sealed partial class SteamGridDbKey(StateStore state, HttpClient http, IL
             Report(e, "Reading the API key");
         }
     }
+
+    public void Tell(Notice? notice) => Result = notice;
 
     // The result belongs to what was typed before.
     public void ForgetResult()
@@ -120,9 +131,7 @@ public sealed partial class SteamGridDbKey(StateStore state, HttpClient http, IL
         {
             if (await Task.Run(() => state.IsReadOnly))
             {
-                Result = new Notice(
-                    NoticeKind.Error,
-                    "A newer version of XboxBridge saved your settings, so this version cannot change the key.");
+                Result = new Notice(NoticeKind.Error, ProblemMessages.Describe(new StateReadOnlyException()));
                 return false;
             }
 

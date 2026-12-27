@@ -253,4 +253,38 @@ public sealed class SettingsTests
 
         Assert.IsFalse(await first.IsNeededAsync());
     }
+
+    [TestMethod]
+    public async Task Buttons_FollowWhatIsTypedAndSaved()
+    {
+        SteamGridDbKey key = await LoadKeyAsync();
+        Assert.IsFalse(key.CanTest || key.CanSaveTyped || key.CanRemove);
+
+        key.IsTyped = true;
+        Assert.IsTrue(key.CanTest && key.CanSaveTyped);
+        await key.SaveAsync(Key);
+        await key.RemoveAsync();
+        Assert.IsTrue(key.CanTest); // still typed
+
+        key.IsTyped = false;
+        Assert.IsFalse(key.CanTest || key.CanSaveTyped);
+        await key.SaveAsync(Key);
+        Assert.IsTrue(key.CanTest && key.CanRemove);
+    }
+
+    [TestMethod]
+    public async Task FolderMessages_GoToTheDialogThatIsOpen()
+    {
+        List<Notice?> inDialog = [];
+        _app.Folders.TellInstead = inDialog.Add;
+        await _app.Folders.AddAsync(_app.Root);
+        await _app.Folders.AddAsync(_app.Root);
+
+        Assert.AreEqual("That folder is already in the list.", Assert.ContainsSingle(inDialog)?.Text);
+        Assert.IsEmpty(_app.Notices);
+
+        _app.Folders.TellInstead = null;
+        await _app.Folders.AddAsync(_app.Root);
+        Assert.HasCount(1, _app.Notices);
+    }
 }

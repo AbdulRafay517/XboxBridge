@@ -257,4 +257,89 @@ public sealed class MyGamesViewModelTests
 
         Assert.IsTrue(view.IsStateReadOnly);
     }
+
+    [TestMethod]
+    public async Task EditInForm_FailsWhileAnotherDialogIsOpen_ReopensAfterItWithTheProblemAndTheDraft()
+    {
+        await _app.AddOursAsync("Braid");
+        await _view.LoadAsync();
+        DialogTurns turns = new();
+        TaskCompletionSource<string?> picker = new();
+        TaskCompletionSource closing = new();
+        List<EditForm> shown = [];
+        _app.Xbox.IsRunning = true;
+        _app.Xbox.Closes = false;
+        _app.Xbox.CloseGate = closing.Task;
+
+        Task editing = _view.EditInFormAsync(
+            Row("Braid"),
+            form => turns.AskInTurnAsync(() =>
+            {
+                shown.Add(form);
+                return Task.FromResult(shown.Count == 1 ? form.Draft with { Title = "Typed" } : null);
+            }),
+            _ => Task.FromResult(true));
+        Task<string?> other = turns.AskAsync(() => picker.Task);
+        closing.SetResult();
+        await Until(() => _view.IsIdle);
+        Assert.HasCount(1, shown);
+
+        picker.SetResult(null);
+        await other;
+        await editing.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.HasCount(2, shown);
+        Assert.AreEqual("Typed", shown[1].Draft.Title);
+        Assert.AreEqual(
+            ProblemMessages.Describe(new LibraryException(LibraryProblem.XboxAppWouldNotClose)), shown[1].Problem?.Text);
+    }
+
+    [TestMethod]
+    public async Task EditInForm_CannotReopen_ShowsTheProblemInTheWindow()
+    {
+        await _app.AddOursAsync("Braid", "Portal");
+        await _view.LoadAsync();
+        int opened = 0;
+
+        await _view.EditInFormAsync(
+            Row("Braid"),
+            form => ++opened == 1
+                ? Task.FromResult<GameDraft?>(form.Draft with { ExecutablePath = _app.Draft("Portal").ExecutablePath })
+                : throw new InvalidOperationException("the window is gone"),
+            _ => Task.FromResult(true));
+
+        Assert.AreEqual(NoticeKind.Error, _app.LastNotice?.Kind);
+        Assert.Contains("Portal", _app.LastNotice!.Text);
+    }
+
+    [TestMethod]
+    public async Task EditInForm_NotConfirmed_GoesBackToTheForm_AndCancelEndsIt()
+    {
+        await _app.AddOursAsync("Braid");
+        await _view.LoadAsync();
+        List<EditForm> shown = [];
+
+        await _view.EditInFormAsync(
+            Row("Braid"),
+            form =>
+            {
+                shown.Add(form);
+                return Task.FromResult(shown.Count == 1 ? form.Draft with { Title = "Typed" } : null);
+            },
+            _ => Task.FromResult(false));
+
+        Assert.HasCount(2, shown);
+        Assert.AreEqual("Typed", shown[1].Draft.Title);
+        Assert.IsNull(shown[1].Problem);
+        CollectionAssert.AreEqual(new[] { "Braid" }, Titles());
+    }
+
+    private static async Task Until(Func<bool> isTrue)
+    {
+        using CancellationTokenSource limit = new(TimeSpan.FromSeconds(10));
+        while (!isTrue())
+        {
+            await Task.Delay(10, limit.Token);
+        }
+    }
 }

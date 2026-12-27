@@ -3,31 +3,25 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace XboxBridge.App.Shared;
 
-// Only one dialog can be open: a quick second click must not try to open another. For use from the UI thread.
+// For use from the UI thread.
 public static class Dialogs
 {
-    private static bool _isOpen;
+    private static readonly DialogTurns Turns = new();
 
-    // Gives the default value, which means cancelled, when a dialog is already open.
-    public static async Task<T?> AskAsync<T>(Func<Task<T?>> ask)
-    {
-        if (_isOpen)
-        {
-            return default;
-        }
+    public static Task<T?> AskAsync<T>(Func<Task<T?>> ask) => Turns.AskAsync(ask);
 
-        _isOpen = true;
-        try
-        {
-            return await ask();
-        }
-        finally
-        {
-            _isOpen = false;
-        }
-    }
+    public static Task<T?> AskInTurnAsync<T>(Func<Task<T?>> ask) => Turns.AskInTurnAsync(ask);
 
-    public static Task<bool> ConfirmAsync(XamlRoot root, string title, object content, string button) => AskAsync(async () =>
+    public static Task<bool> ConfirmRestartAsync(XamlRoot root) =>
+        ConfirmAsync(root, "Restart the Xbox app?", XboxAppNotes.BeforeChange, "Restart");
+
+    public static Task<bool> ConfirmAsync(XamlRoot root, string title, object content, string button) =>
+        AskAsync(() => ShowAsync(root, title, content, button));
+
+    public static Task<bool> ConfirmInTurnAsync(XamlRoot root, string title, object content, string button) =>
+        AskInTurnAsync(() => ShowAsync(root, title, content, button));
+
+    private static async Task<bool> ShowAsync(XamlRoot root, string title, object content, string button)
     {
         ContentDialog dialog = new()
         {
@@ -39,5 +33,5 @@ public static class Dialogs
             DefaultButton = ContentDialogButton.Primary,
         };
         return await dialog.ShowAsync() is ContentDialogResult.Primary;
-    });
+    }
 }

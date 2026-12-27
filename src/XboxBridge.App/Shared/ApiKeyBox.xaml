@@ -23,24 +23,22 @@
                 PasswordChanged="KeyBox_PasswordChanged"
                 PlaceholderText="{x:Bind local:ApiKeyBox.Placeholder(Key.HasKey), Mode=OneWay}" />
             <Button
-                x:Name="SaveButton"
                 Grid.Column="1"
                 VerticalAlignment="Bottom"
                 AccessKey="S"
                 AutomationProperties.Name="Save the API key"
                 Click="Save_Click"
                 Content="Save"
-                IsEnabled="False"
+                IsEnabled="{x:Bind Key.CanSaveTyped, Mode=OneWay}"
                 Visibility="{x:Bind IsWhole}" />
             <Button
-                x:Name="TestButton"
                 Grid.Column="2"
                 VerticalAlignment="Bottom"
                 AccessKey="T"
                 AutomationProperties.Name="Test the API key"
                 Click="Test_Click"
                 Content="Test"
-                IsEnabled="{x:Bind Key.HasKey, Mode=OneWay}" />
+                IsEnabled="{x:Bind Key.CanTest, Mode=OneWay}" />
             <Button
                 Grid.Column="3"
                 VerticalAlignment="Bottom"

@@ -38,6 +38,7 @@ public sealed class SharedTests
             Assert.AreNotEqual(ProblemMessages.Unknown, ProblemMessages.Describe(failure), failure.GetType().Name);
         }
 
+        Assert.DoesNotContain("add", ProblemMessages.Describe(new StateReadOnlyException())); // it stops other changes too
         Assert.Contains("Portal", ProblemMessages.Describe(new DuplicateGameException("Portal")));
         Assert.AreEqual(ProblemMessages.Unknown, ProblemMessages.Describe(new FormatException("secret detail")));
     }
@@ -126,5 +127,30 @@ public sealed class SharedTests
 
         await running;
         Assert.IsFalse(work.IsBusy);
+    }
+
+    [TestMethod]
+    public async Task DialogTurns_ASecondClickIsIgnored_ButWhatMustBeSaidWaits()
+    {
+        DialogTurns turns = new();
+        TaskCompletionSource<string?> open = new();
+        Task<string?> first = turns.AskAsync(() => open.Task);
+
+        Assert.IsNull(await turns.AskAsync(() => Task.FromResult<string?>("second")));
+        Task<string?> waiting = turns.AskInTurnAsync(() => Task.FromResult<string?>("third"));
+        Assert.IsFalse(waiting.IsCompleted);
+
+        open.SetResult("first");
+        Assert.AreEqual("first", await first);
+        Assert.AreEqual("third", await waiting.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [TestMethod]
+    public async Task DialogTurns_AFailedDialog_FreesTheTurn()
+    {
+        DialogTurns turns = new();
+        await Assert.ThrowsExactlyAsync<IOException>(() => turns.AskAsync<string>(() => throw new IOException()));
+
+        Assert.AreEqual("next", await turns.AskAsync(() => Task.FromResult<string?>("next")));
     }
 }

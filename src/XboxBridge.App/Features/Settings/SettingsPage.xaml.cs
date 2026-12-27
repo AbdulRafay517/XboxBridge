@@ -42,6 +42,11 @@ public sealed partial class SettingsPage : Page, IMessagePlace
 
     private async void Restart_Click(object sender, RoutedEventArgs e)
     {
+        if (!await Dialogs.ConfirmRestartAsync(XamlRoot))
+        {
+            return;
+        }
+
         Control button = (Control)sender;
         button.IsEnabled = false;
         await XboxApp.RestartAsync();

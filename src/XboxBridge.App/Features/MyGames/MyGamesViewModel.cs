@@ -8,6 +8,9 @@ using XboxBridge.Core.XboxLibrary;
 
 namespace XboxBridge.App.Features.MyGames;
 
+// What the form opens with. The problem says why it is open again.
+public sealed record EditForm(GameDraft Draft, string CoverFile, Notice? Problem);
+
 // Lives as long as the app, so a change still under way is visible when the user comes back to the page.
 public sealed partial class MyGamesViewModel : ObservableObject
 {
@@ -109,6 +112,38 @@ public sealed partial class MyGamesViewModel : ObservableObject
     // When the user comes back to the window. Changing a game loads the list itself.
     public Task RefreshIfOldAsync() =>
         IsBusy || _time.GetUtcNow() - _loadedAt < FreshFor ? Task.CompletedTask : LoadAsync();
+
+    // Until it is saved or the user cancels the form, what they typed is kept. Asking gives null for cancelled, so it
+    // must wait for its turn when another dialog is open.
+    public async Task EditInFormAsync(
+        MyGameRow row, Func<EditForm, Task<GameDraft?>> ask, Func<GameDraft, Task<bool>> confirm)
+    {
+        EditForm form = new(row.ToDraft(), row.CoverFile, null);
+        try
+        {
+            while (await ask(form) is { } draft)
+            {
+                form = form with { Draft = draft, Problem = null };
+                if (!await confirm(draft))
+                {
+                    continue;
+                }
+
+                Notice? problem = await EditAsync(row, draft);
+                if (problem is null)
+                {
+                    return;
+                }
+
+                form = new EditForm(draft, Find(row.Id)?.CoverFile ?? form.CoverFile, problem);
+            }
+        }
+        catch (Exception e)
+        {
+            _log.LogFailure(e, "Showing the form");
+            _notify(form.Problem ?? new Notice(NoticeKind.Error, ProblemMessages.Describe(e)));
+        }
+    }
 
     // Null when there is nothing left to do. Otherwise it says what went wrong, for the form to open again with.
     public async Task<Notice?> EditAsync(MyGameRow row, GameDraft draft)
