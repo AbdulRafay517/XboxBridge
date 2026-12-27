@@ -8,3 +8,6 @@ public record ScannedGame(
     IReadOnlyList<ExecutableCandidate> Executables,
     bool IsAmbiguous,
     string Arguments = "");
+
+// Skipped folders could not be read.
+public record FoundGames(IReadOnlyList<ScannedGame> Games, IReadOnlyList<string> Skipped);

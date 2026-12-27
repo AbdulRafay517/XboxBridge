@@ -9,37 +9,63 @@ public sealed class FolderGameSource(
 {
     private const int ClearLead = 15;
 
-    public string Name => "Folders";
+    // Throws when the folder itself cannot be read; the other options would pass over it without a word.
+    private static readonly EnumerationOptions MustOpen = new() { IgnoreInaccessible = false };
 
     public static string? ReadFileProductName(string exePath) =>
         FileVersionInfo.GetVersionInfo(exePath).ProductName;
 
-    public Task<IReadOnlyList<ScannedGame>> FindAsync(CancellationToken ct) =>
-        Task.Run<IReadOnlyList<ScannedGame>>(
-            () => folders()
-                .SelectMany(folder => ScanFolder(folder, ct))
-                .DistinctBy(game => game.Folder, StringComparer.OrdinalIgnoreCase)
-                .ToArray(),
-            ct);
+    public Task<FoundGames> FindAsync(CancellationToken ct) => Task.Run(
+        () =>
+        {
+            FoundGames[] found = folders().Select(folder => ScanFolder(folder, ct)).ToArray();
+            return new FoundGames(
+                found.SelectMany(result => result.Games)
+                    .DistinctBy(game => game.Folder, StringComparer.OrdinalIgnoreCase)
+                    .ToArray(),
+                found.SelectMany(result => result.Skipped).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+        },
+        ct);
 
-    public IReadOnlyList<ScannedGame> ScanFolder(string root, CancellationToken ct)
+    public FoundGames ScanFolder(string root, CancellationToken ct)
     {
         if (!Directory.Exists(root))
         {
-            return [];
+            return new FoundGames([], []);
         }
 
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        List<string> skipped = [];
+        return new FoundGames(SkipIfUnreadable(root, skipped, () => ScanRoot(root, skipped, ct)) ?? [], skipped);
+    }
+
+    // One bad folder must not end the scan.
+    private static T? SkipIfUnreadable<T>(string folder, List<string> skipped, Func<T?> scan)
+        where T : class
+    {
+        try
+        {
+            return scan();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            skipped.Add(folder);
+            return null;
+        }
+    }
+
+    private ScannedGame[] ScanRoot(string root, List<string> skipped, CancellationToken ct)
+    {
         if (HoldsOwnGame(root, ct))
         {
-            return ScanGames([root], ct);
+            return ScanGames([root], skipped, ct);
         }
 
         IEnumerable<string> subfolders = Directory.EnumerateDirectories(root, "*", Options(recurse: false))
             .Where(folder => !ExecutableScorer.IsBinaryFolder(Path.GetFileName(folder)))
             .Order(StringComparer.OrdinalIgnoreCase);
-        ScannedGame[] games = ScanGames(subfolders, ct);
-        return games.Length > 0 ? games : ScanGames([root], ct);
+        ScannedGame[] games = ScanGames(subfolders, skipped, ct);
+        return games.Length > 0 ? games : ScanGames([root], skipped, ct);
     }
 
     public ScannedGame FromExecutable(string exePath)
@@ -58,13 +84,13 @@ public sealed class FolderGameSource(
             folder = top;
         }
 
-        string? productName = readProductName(exePath);
+        string? productName = ProductName(exePath);
         ExecutableCandidate picked = new(exePath, ExecutableScorer.Score(folder.FullName, exePath, productName));
         return new ScannedGame(folder.FullName, SuggestName(folder.FullName, productName), [picked], false);
     }
 
     private bool HoldsOwnGame(string folder, CancellationToken ct) =>
-        Directory.EnumerateFiles(folder, "unins*.exe", Options(recurse: false)).Any()
+        Directory.EnumerateFiles(folder, "unins*.exe", MustOpen).Any()
         || HoldsRelatedExecutable(folder, ct);
 
     private bool HoldsRelatedExecutable(string folder, CancellationToken ct)
@@ -77,7 +103,7 @@ public sealed class FolderGameSource(
                 continue;
             }
 
-            string? productName = readProductName(file);
+            string? productName = ProductName(file);
             if (ExecutableScorer.Score(folder, file, productName) >= 0
                 && ExecutableScorer.IsRelated(folder, file, productName))
             {
@@ -88,11 +114,16 @@ public sealed class FolderGameSource(
         return false;
     }
 
-    private ScannedGame[] ScanGames(IEnumerable<string> gameFolders, CancellationToken ct) =>
-        gameFolders.Select(folder => ScanGame(folder, ct)).OfType<ScannedGame>().ToArray();
+    private ScannedGame[] ScanGames(IEnumerable<string> gameFolders, List<string> skipped, CancellationToken ct) =>
+        gameFolders
+            .Select(folder => SkipIfUnreadable(folder, skipped, () => ScanGame(folder, ct)))
+            .OfType<ScannedGame>()
+            .ToArray();
 
     private ScannedGame? ScanGame(string folder, CancellationToken ct)
     {
+        _ = Directory.EnumerateFiles(folder, "*", MustOpen).Any();
+
         List<(ExecutableCandidate Candidate, string? ProductName)> found = [];
         foreach (string file in Directory.EnumerateFiles(folder, "*", Options(recurse: true)))
         {
@@ -102,7 +133,7 @@ public sealed class FolderGameSource(
                 continue;
             }
 
-            string? productName = readProductName(file);
+            string? productName = ProductName(file);
             int score = ExecutableScorer.Score(folder, file, productName);
             if (score >= 0)
             {
@@ -144,6 +175,19 @@ public sealed class FolderGameSource(
         }
 
         return folderName.Length > 0 ? folderName : folder;
+    }
+
+    // Only a hint, so a file that is locked or gone simply has none.
+    private string? ProductName(string file)
+    {
+        try
+        {
+            return readProductName(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static bool IsExecutable(string file) =>

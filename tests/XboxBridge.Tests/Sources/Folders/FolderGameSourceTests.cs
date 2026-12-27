@@ -43,7 +43,7 @@ public sealed class FolderGameSourceTests
         new(() => folders, productName ?? (_ => null));
 
     private IReadOnlyList<ScannedGame> Scan(Func<string, string?>? productName = null) =>
-        Source(productName).ScanFolder(_root, CancellationToken.None);
+        Source(productName).ScanFolder(_root, CancellationToken.None).Games;
 
     private string[] Relative(ScannedGame game) =>
         game.Executables.Select(candidate => Path.GetRelativePath(game.Folder, candidate.Path)).ToArray();
@@ -146,7 +146,7 @@ public sealed class FolderGameSourceTests
     {
         AddWatchDogs();
 
-        ScannedGame game = Source().ScanFolder(Path.Combine(_root, WatchDogs), CancellationToken.None).Single();
+        ScannedGame game = Source().ScanFolder(Path.Combine(_root, WatchDogs), CancellationToken.None).Games.Single();
 
         Assert.AreEqual(WatchDogs, game.SuggestedName);
         Assert.AreEqual(@"bin\watch_dogs.exe", Relative(game)[0]);
@@ -278,7 +278,7 @@ public sealed class FolderGameSourceTests
         AddGames("Prey", "prey.exe");
         FolderGameSource source = Source(null, _root, Path.Combine(_root, "Portal") + @"\", _root.ToUpperInvariant());
 
-        IReadOnlyList<ScannedGame> games = await source.FindAsync(CancellationToken.None);
+        IReadOnlyList<ScannedGame> games = (await source.FindAsync(CancellationToken.None)).Games;
 
         CollectionAssert.AreEqual(new[] { "Portal", "Prey" }, games.Select(game => game.SuggestedName).ToArray());
     }
@@ -342,6 +342,86 @@ public sealed class FolderGameSourceTests
         }
     }
 
+    [TestMethod]
+    [DataRow("Games", "Braid,Doom,Portal,Fez")] // a chosen folder itself
+    [DataRow(@"More\Braid", "Quake,Doom,Portal,Fez")]
+    public async Task Find_UnreadableFolder_IsNamed_AndTheRestIsStillFound(string locked, string found)
+    {
+        AddGames(@"Games\Quake", "quake.exe");
+        AddGames(@"More\Braid", "braid.exe");
+        AddGames(@"More\Doom", "doom.exe");
+        AddGames(@"More\Portal", "portal.exe");
+        AddGames(@"Last\Fez", "fez.exe");
+        string[] chosen = [Path.Combine(_root, "Games"), Path.Combine(_root, "More"), Path.Combine(_root, "Last")];
+        DirectoryInfo folder = new(Path.Combine(_root, locked));
+        FileSystemAccessRule deny = new(
+            WindowsIdentity.GetCurrent().User!, FileSystemRights.ListDirectory, AccessControlType.Deny);
+        DirectorySecurity security = folder.GetAccessControl();
+        security.AddAccessRule(deny);
+        folder.SetAccessControl(security);
+        try
+        {
+            FoundGames result = await Source(null, chosen).FindAsync(CancellationToken.None);
+
+            CollectionAssert.AreEqual(found.Split(','), result.Games.Select(game => game.SuggestedName).ToArray());
+            CollectionAssert.AreEqual(new[] { folder.FullName }, result.Skipped.ToArray());
+        }
+        finally
+        {
+            security.RemoveAccessRule(deny);
+            folder.SetAccessControl(security);
+        }
+    }
+
+    [TestMethod]
+    public async Task Find_FolderThatDisappearsMidScan_IsNamed_AndTheRestIsStillFound()
+    {
+        AddGames("Braid", "braid.exe");
+        AddGames("Doom", "doom.exe");
+        AddGames("Portal", "portal.exe");
+        string doom = Path.Combine(_root, "Doom");
+        FolderGameSource source = Source(
+            file =>
+            {
+                if (file.EndsWith("braid.exe") && Directory.Exists(doom))
+                {
+                    Directory.Delete(doom, true);
+                }
+
+                return null;
+            },
+            _root);
+
+        FoundGames result = await source.FindAsync(CancellationToken.None);
+
+        CollectionAssert.AreEqual(new[] { "Braid", "Portal" }, result.Games.Select(game => game.SuggestedName).ToArray());
+        CollectionAssert.AreEqual(new[] { doom }, result.Skipped.ToArray());
+    }
+
+    [TestMethod]
+    public void Scan_ExecutableThatDisappearsMidScan_DoesNotEndTheScan()
+    {
+        AddGames("Portal", "portal.exe");
+        AddGames("Quake", "quake.exe");
+
+        FoundGames result = Source(file =>
+        {
+            File.Delete(file);
+            return FolderGameSource.ReadFileProductName(file);
+        }).ScanFolder(_root, CancellationToken.None);
+
+        CollectionAssert.AreEqual(new[] { "Portal", "Quake" }, result.Games.Select(game => game.SuggestedName).ToArray());
+        Assert.IsEmpty(result.Skipped);
+    }
+
+    [TestMethod]
+    public void Scan_ProductNameThatMayNotBeRead_CountsAsNone()
+    {
+        AddGames("Portal", "portal.exe");
+
+        Assert.AreEqual("Portal", Scan(_ => throw new UnauthorizedAccessException()).Single().SuggestedName);
+    }
+
     private static void CreateJunction(string link, string target)
     {
         using Process process = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
@@ -402,7 +482,7 @@ public sealed class FolderGameSourceTests
         FolderGameSource source = Source(null,
             Path.Combine(_root, "one"), Path.Combine(_root, "deleted"), Path.Combine(_root, "two"));
 
-        IReadOnlyList<ScannedGame> games = await source.FindAsync(CancellationToken.None);
+        IReadOnlyList<ScannedGame> games = (await source.FindAsync(CancellationToken.None)).Games;
 
         CollectionAssert.AreEqual(new[] { "Portal", "Prey" }, games.Select(game => game.SuggestedName).ToArray());
     }

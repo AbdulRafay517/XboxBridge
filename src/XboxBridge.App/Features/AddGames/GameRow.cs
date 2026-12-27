@@ -71,7 +71,10 @@ public sealed partial class GameRow : ObservableObject
 
     public string Title => Draft.Title;
 
-    public ImageRequest? Image => IsReviewed ? new ImageRequest(Draft.Cover, Draft.ExecutablePath) : null;
+    public ImageRequest? Image =>
+        _isAdded && !IsEdited && _item?.Added is { } added ? ImageRequest.ForFile(added.ImagePath)
+        : IsReviewed ? new ImageRequest(Draft.Cover, Draft.ExecutablePath)
+        : null;
 
     public string Executable
     {
@@ -147,7 +150,7 @@ public sealed partial class GameRow : ObservableObject
         bool wasSelected = IsSelected;
         _item = item;
         _isAdded = item.Status is ReviewStatus.AlreadyAdded;
-        _statusIfNotAdded = ReviewService.StatusOf(false, item.Source, item.Match, item.Draft.Cover);
+        _statusIfNotAdded = item.Status is ReviewStatus.AlreadyAdded ? ReviewStatus.NoCover : item.Status;
         Draft = item.Draft;
         IsLookingUp = false;
         IsSelected = isSame ? wasSelected : Status is ReviewStatus.Ready;

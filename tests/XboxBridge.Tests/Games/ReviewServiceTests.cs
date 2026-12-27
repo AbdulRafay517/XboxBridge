@@ -23,6 +23,7 @@ public sealed class ReviewServiceTests
     private readonly FakeArtProvider _grid = new(ArtSource.SteamGridDb) { Matches = [Portal], Covers = [Cover, Option("https://example.com/second.png")] };
     private readonly FakeArtProvider _steam = new(ArtSource.Steam) { Matches = [SteamPortal], Covers = [Option("https://example.com/steam.png")] };
     private readonly TextLogger _log = new();
+    private readonly ArtSites _sites = new();
     private readonly StateStore _state;
     private readonly FakeHttp _http;
     private readonly ReviewService _service;
@@ -45,7 +46,7 @@ public sealed class ReviewServiceTests
         new($@"D:\Games\{folder}", name ?? folder, [new ExecutableCandidate(Exe, 90)], isAmbiguous);
 
     private Task<ReviewItem> Review(ScannedGame game, params LibraryEntry[] existing) =>
-        _service.ReviewAsync(game, existing, CancellationToken.None);
+        _service.ReviewAsync(game, existing, _sites, CancellationToken.None);
 
     private void Link(string exe, long id) =>
         _state.Update(state => state with { Links = new Dictionary<string, long> { [GameKey.For(exe, "")] = id } });
@@ -61,7 +62,8 @@ public sealed class ReviewServiceTests
         Assert.AreEqual(new GameDraft("Portal!", Exe, "", 7, new CoverChoice.Remote(Cover.Url)), item.Draft);
         Assert.AreEqual(Portal, item.Match.Best);
         Assert.AreSame(game, item.Source);
-        Assert.IsFalse(item.IsApiKeyRejected);
+        Assert.IsFalse(_sites.IsApiKeyRejected);
+        Assert.IsEmpty(_sites.Unanswered);
         Assert.IsEmpty(_steam.Searches);
     }
 
@@ -199,7 +201,71 @@ public sealed class ReviewServiceTests
         Assert.AreEqual(ReviewStatus.CheckMatch, item.Status);
         Assert.IsNull(item.Draft.SteamGridDbId);
         Assert.AreEqual(new CoverChoice.Remote(new Uri("https://example.com/steam.png")), item.Draft.Cover);
-        Assert.IsFalse(item.IsApiKeyRejected);
+        Assert.IsFalse(_sites.IsApiKeyRejected);
+        CollectionAssert.AreEqual(new[] { ArtSource.SteamGridDb }, _sites.Unanswered.ToArray());
+        Assert.IsFalse(_sites.IsOffline);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(Outages))]
+    public async Task Review_SiteFailsThreeTimesInARow_IsNotAskedAgainInThisScan(Exception outage)
+    {
+        _grid.SearchFailure = outage;
+        for (int game = 0; game < 5; game++)
+        {
+            Assert.AreEqual(SteamPortal, (await Review(Game())).Match.Best);
+        }
+
+        Assert.HasCount(3, _grid.Searches);
+        Assert.HasCount(5, _steam.Searches);
+
+        await _service.ReviewAsync(Game(), [], new ArtSites(), CancellationToken.None);
+        Assert.HasCount(4, _grid.Searches);
+    }
+
+    [TestMethod]
+    public async Task Review_AnAnswerInBetween_StartsTheCountAgain()
+    {
+        foreach (bool isDown in new[] { true, true, false, true, true, false })
+        {
+            _grid.SearchFailure = isDown ? new HttpRequestException("down") : null;
+            await Review(Game());
+        }
+
+        Assert.HasCount(6, _grid.Searches);
+        CollectionAssert.AreEqual(new[] { ArtSource.SteamGridDb }, _sites.Unanswered.ToArray());
+    }
+
+    [TestMethod]
+    public async Task Review_NoSiteCanBeFound_MeansOffline()
+    {
+        HttpRequestException noAddress = new(HttpRequestError.NameResolutionError, "no such host");
+        _grid.SearchFailure = noAddress;
+        await Review(Game());
+        Assert.IsFalse(_sites.IsOffline, "Steam still answered");
+
+        _steam.SearchFailure = noAddress;
+        ArtSites sites = new();
+        await _service.ReviewAsync(Game(), [], sites, CancellationToken.None);
+
+        Assert.IsTrue(sites.IsOffline);
+    }
+
+    [TestMethod]
+    public async Task Review_AlreadyAdded_AsksNobody_AndShowsTheEntry()
+    {
+        Link(Exe, 1234);
+        LibraryEntry existing = new(Guid.NewGuid(), "My title", Exe, "-fast", @"C:\Covers\mine.png");
+
+        ReviewItem item = await Review(Game(), existing);
+
+        Assert.AreEqual(ReviewStatus.AlreadyAdded, item.Status);
+        Assert.AreEqual("My title", item.Draft.Title);
+        Assert.AreEqual("-fast", item.Draft.Arguments);
+        Assert.AreEqual(existing, item.Added);
+        Assert.IsEmpty(_grid.Searches);
+        Assert.IsEmpty(_steam.Searches);
+        Assert.IsEmpty(_http.Requests);
     }
 
     [TestMethod]
@@ -210,7 +276,8 @@ public sealed class ReviewServiceTests
         ReviewItem item = await Review(Game());
 
         Assert.AreEqual(SteamPortal, item.Match.Best);
-        Assert.IsTrue(item.IsApiKeyRejected);
+        Assert.IsTrue(_sites.IsApiKeyRejected);
+        Assert.IsEmpty(_sites.Unanswered);
         Assert.IsNotEmpty(_log.Text);
         Assert.DoesNotContain(Key, _log.Text);
     }
@@ -243,7 +310,7 @@ public sealed class ReviewServiceTests
     public async Task Review_Cancelled_Throws()
     {
         await Assert.ThrowsAsync<OperationCanceledException>(
-            () => _service.ReviewAsync(Game(), [], new CancellationToken(true)));
+            () => _service.ReviewAsync(Game(), [], _sites, new CancellationToken(true)));
     }
 
     private sealed class TextLogger : ILogger<ReviewService>

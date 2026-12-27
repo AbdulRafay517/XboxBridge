@@ -120,11 +120,9 @@ public sealed class SteamGridDbProviderTests
     }
 
     [TestMethod]
-    [DataRow(HttpStatusCode.Unauthorized)]
-    [DataRow(HttpStatusCode.Forbidden)]
-    public async Task RejectedKey_Throws_WithoutNamingIt(HttpStatusCode status)
+    public async Task RejectedKey_Throws_WithoutNamingIt()
     {
-        (SteamGridDbProvider provider, _) = Create(_ => FakeHttp.Json("""{"success":false}""", status));
+        (SteamGridDbProvider provider, _) = Create(_ => FakeHttp.Json("""{"success":false}""", HttpStatusCode.Unauthorized));
 
         InvalidApiKeyException error = await Assert.ThrowsExactlyAsync<InvalidApiKeyException>(
             () => provider.SearchAsync("Portal", CancellationToken.None));
@@ -171,9 +169,11 @@ public sealed class SteamGridDbProviderTests
     }
 
     [TestMethod]
-    public async Task ServerError_Propagates()
+    [DataRow(HttpStatusCode.BadGateway)]
+    [DataRow(HttpStatusCode.Forbidden)] // refused, for example by a firewall: the key may be fine
+    public async Task RefusalOrServerError_IsNotAboutTheKey(HttpStatusCode status)
     {
-        (SteamGridDbProvider provider, _) = Create(_ => FakeHttp.Json("", HttpStatusCode.BadGateway));
+        (SteamGridDbProvider provider, _) = Create(_ => FakeHttp.Json("", status));
 
         await Assert.ThrowsExactlyAsync<HttpRequestException>(
             () => provider.SearchAsync("Portal", CancellationToken.None));

@@ -77,7 +77,7 @@ public sealed class GameLibraryServiceTests
             "Portal",
             executables.Select((path, index) => new ExecutableCandidate(path, 90 - index)).ToArray(),
             false);
-        return review.ReviewAsync(game, _library.Read().Entries, CancellationToken.None);
+        return review.ReviewAsync(game, _library.Read().Entries, new ArtSites(), CancellationToken.None);
     }
 
     // The app comes back after the edit is written, and then does not close.

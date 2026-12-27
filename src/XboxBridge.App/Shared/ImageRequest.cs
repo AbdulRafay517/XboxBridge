@@ -13,6 +13,10 @@ public sealed record ImageRequest
         ExecutablePath = executablePath;
     }
 
+    // Null when the path names no usable file, as in some entries of the Xbox app.
+    public static ImageRequest? ForFile(string path) =>
+        Path.IsPathFullyQualified(path) ? new ImageRequest(new Uri(path)) : null;
+
     public Uri? Address { get; }
 
     public CoverChoice? Cover { get; }

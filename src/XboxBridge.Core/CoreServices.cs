@@ -43,7 +43,8 @@ public static class CoreServices
             new ImageDownloader(provider.GetRequiredService<HttpClient>(), HttpTimeout))
         .AddSingleton(provider => new SteamGridDbProvider(
             provider.GetRequiredService<HttpClient>(),
-            provider.GetRequiredService<Func<string?>>()))
+            provider.GetRequiredService<Func<string?>>(),
+            provider.GetRequiredService<TimeProvider>()))
         // The order sets the priority.
         .AddSingleton<IArtProvider>(provider => provider.GetRequiredService<SteamGridDbProvider>())
         .AddSingleton<IArtProvider, SteamStoreProvider>()

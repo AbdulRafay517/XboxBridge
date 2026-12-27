@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.Logging;
+using XboxBridge.App.Features.GameForm;
 using XboxBridge.App.Shared;
 using XboxBridge.Core.Abstractions;
 using XboxBridge.Core.Games;
@@ -24,7 +25,6 @@ public sealed partial class AddGamesViewModel : ObservableObject
     private readonly ILogger<AddGamesViewModel> _log;
 
     private CancellationTokenSource? _work;
-    private bool _hasToldAboutKey;
 
     public AddGamesViewModel(
         IEnumerable<IGameSource> sources,
@@ -119,26 +119,29 @@ public sealed partial class AddGamesViewModel : ObservableObject
         }
 
         _notify(null);
-        _hasToldAboutKey = false;
         using CancellationTokenSource work = new();
         IsScanning = true;
         Begin(work, "Finding games...");
+        ArtSites sites = new();
+        string? libraryProblem = null;
+        List<string> skipped = [];
+        Exception? failure = null;
+        bool isDone = false;
         try
         {
             await Folders.LoadAsync();
-            IReadOnlyList<LibraryEntry> existing = await ReadLibraryAsync(isWarning: true) ?? [];
+            (IReadOnlyList<LibraryEntry>? existing, libraryProblem) = await ReadLibraryAsync();
             List<ScannedGame> found = [];
             foreach (IGameSource source in _sources)
             {
-                found.AddRange(await source.FindAsync(work.Token));
+                FoundGames result = await source.FindAsync(work.Token);
+                found.AddRange(result.Games);
+                skipped.AddRange(result.Skipped);
             }
 
             ShowRows(Merge(Rows, found));
-            await ReviewAllAsync(existing, work.Token);
-            if (Rows.Count == 0)
-            {
-                _notify(new Notice(NoticeKind.Info, "No games were found in these folders. You can add a game yourself instead."));
-            }
+            await ReviewAllAsync(existing ?? [], sites, work.Token);
+            isDone = true;
         }
         catch (OperationCanceledException) when (work.IsCancellationRequested)
         {
@@ -146,13 +149,69 @@ public sealed partial class AddGamesViewModel : ObservableObject
         }
         catch (Exception e)
         {
-            Report(e, "Scanning");
+            _log.LogFailure(e, "Scanning");
+            failure = e;
         }
         finally
         {
             DropUnfinishedRows();
             IsScanning = false;
             End();
+        }
+
+        TellAboutScan(failure, libraryProblem, skipped, sites, isEmpty: isDone && Rows.Count == 0);
+    }
+
+    // One message for everything, because the window shows only the last one.
+    private void TellAboutScan(
+        Exception? failure, string? libraryProblem, IReadOnlyList<string> skipped, ArtSites sites, bool isEmpty)
+    {
+        List<string> problems = [];
+        if (failure is not null)
+        {
+            problems.Add(ProblemMessages.Describe(failure));
+        }
+
+        if (libraryProblem is not null)
+        {
+            problems.Add(libraryProblem);
+        }
+
+        if (skipped.Count > 0)
+        {
+            problems.Add((skipped.Count == 1
+                ? "This folder could not be read and was skipped: "
+                : "These folders could not be read and were skipped: ") + string.Join(", ", skipped) + ".");
+        }
+
+        if (sites.IsApiKeyRejected)
+        {
+            problems.Add("SteamGridDB did not accept your API key, so covers come from Steam. Check the key in Settings.");
+        }
+
+        if (sites.IsOffline)
+        {
+            problems.Add("You seem to be offline, so covers and matches could not be looked up. "
+                + "Check your internet connection, then scan again later.");
+        }
+        else if (sites.Unanswered is { Count: > 0 } silent)
+        {
+            problems.Add($"{string.Join(" and ", silent.Select(ArtFinder.NameOf))} did not answer, "
+                + "so some covers or matches may be missing. Scan again later.");
+        }
+
+        NoticeKind kind = failure is not null ? NoticeKind.Error
+            : problems.Count > 0 ? NoticeKind.Warning
+            : NoticeKind.Info;
+        if (isEmpty)
+        {
+            problems.Add("No games were found in these folders. You can add a game yourself instead.");
+        }
+
+        if (problems.Count > 0)
+        {
+            _notify(new Notice(
+                kind, string.Join(" ", problems), sites.IsApiKeyRejected ? NoticeAction.OpenSettings : NoticeAction.None));
         }
     }
 
@@ -257,7 +316,7 @@ public sealed partial class AddGamesViewModel : ObservableObject
         return rows;
     }
 
-    private async Task ReviewAllAsync(IReadOnlyList<LibraryEntry> existing, CancellationToken ct)
+    private async Task ReviewAllAsync(IReadOnlyList<LibraryEntry> existing, ArtSites sites, CancellationToken ct)
     {
         GameRow[] waiting = Rows.Where(row => row.IsLookingUp).ToArray();
         ProgressTotal = waiting.Length;
@@ -268,9 +327,8 @@ public sealed partial class AddGamesViewModel : ObservableObject
             await slots.WaitAsync(ct);
             try
             {
-                ReviewItem item = await Task.Run(() => _reviews.ReviewAsync(row.Source!, existing, ct), ct);
+                ReviewItem item = await Task.Run(() => _reviews.ReviewAsync(row.Source!, existing, sites, ct), ct);
                 row.Show(item);
-                TellAboutKeyOnce(item);
                 ProgressDone++;
                 ShowScanProgress();
             }
@@ -307,17 +365,6 @@ public sealed partial class AddGamesViewModel : ObservableObject
         {
             CanCancel = false;
             ProgressText = "Saving to the Xbox app...";
-        }
-    }
-
-    private void TellAboutKeyOnce(ReviewItem item)
-    {
-        if (item.IsApiKeyRejected && !Interlocked.Exchange(ref _hasToldAboutKey, true))
-        {
-            _notify(new Notice(
-                NoticeKind.Warning,
-                "SteamGridDB did not accept your API key, so covers come from Steam. Check the key in Settings.",
-                NoticeAction.OpenSettings));
         }
     }
 
@@ -363,7 +410,18 @@ public sealed partial class AddGamesViewModel : ObservableObject
 
     private async Task CompareWithLibraryAsync(bool isWarning = true)
     {
-        if (Rows.Count > 0 && await ReadLibraryAsync(isWarning) is { } entries)
+        if (Rows.Count == 0)
+        {
+            return;
+        }
+
+        (IReadOnlyList<LibraryEntry>? entries, string? problem) = await ReadLibraryAsync();
+        if (problem is not null && isWarning)
+        {
+            _notify(new Notice(NoticeKind.Warning, problem));
+        }
+
+        if (entries is not null)
         {
             foreach (GameRow row in Rows)
             {
@@ -373,21 +431,16 @@ public sealed partial class AddGamesViewModel : ObservableObject
     }
 
     // Without the library the list still works; adding checks for duplicates again.
-    private async Task<IReadOnlyList<LibraryEntry>?> ReadLibraryAsync(bool isWarning)
+    private async Task<(IReadOnlyList<LibraryEntry>? Entries, string? Problem)> ReadLibraryAsync()
     {
         try
         {
-            return await Task.Run(() => _library.Read().Entries);
+            return (await Task.Run(() => _library.Read().Entries), null);
         }
         catch (LibraryException e)
         {
             _log.LogFailure(e, "Reading the Xbox library");
-            if (isWarning)
-            {
-                _notify(new Notice(NoticeKind.Warning, ProblemMessages.Describe(e)));
-            }
-
-            return null;
+            return (null, ProblemMessages.Describe(e));
         }
     }
 

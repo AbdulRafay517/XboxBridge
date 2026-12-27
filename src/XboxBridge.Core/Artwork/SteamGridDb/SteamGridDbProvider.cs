@@ -5,7 +5,7 @@ using XboxBridge.Core.Abstractions;
 
 namespace XboxBridge.Core.Artwork.SteamGridDb;
 
-public class SteamGridDbProvider(HttpClient http, Func<string?> apiKey) : IArtProvider
+public class SteamGridDbProvider(HttpClient http, Func<string?> apiKey, TimeProvider? time = null) : IArtProvider
 {
     private const string Api = "https://www.steamgriddb.com/api/v2/";
     private const string Filters = "types=static&nsfw=false&mimes=image/png,image/jpeg";
@@ -107,10 +107,17 @@ public class SteamGridDbProvider(HttpClient http, Func<string?> apiKey) : IArtPr
             throw new InvalidApiKeyException();
         }
 
-        using HttpRequestMessage request = new(HttpMethod.Get, Api + path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        using HttpResponseMessage response = await http.SendAsync(request, ct);
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        using HttpResponseMessage response = await ArtReply.SendAsync(
+            http,
+            () => new HttpRequestMessage(HttpMethod.Get, Api + path)
+            {
+                Headers = { Authorization = new AuthenticationHeaderValue("Bearer", key) },
+            },
+            time ?? TimeProvider.System,
+            ct);
+
+        // Forbidden is about the request, not the key: a wrong key gives Unauthorized.
+        if (response.StatusCode is HttpStatusCode.Unauthorized)
         {
             throw new InvalidApiKeyException();
         }

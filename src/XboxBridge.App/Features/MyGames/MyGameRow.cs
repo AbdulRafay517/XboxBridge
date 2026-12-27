@@ -27,7 +27,7 @@ public sealed partial class MyGameRow(ListedGame game) : ObservableObject
     // Empty when the entry names no usable file.
     public string CoverFile => Path.IsPathFullyQualified(game.Entry.ImagePath) ? game.Entry.ImagePath : "";
 
-    public ImageRequest? Image => CoverFile.Length > 0 ? new ImageRequest(new Uri(CoverFile)) : null;
+    public ImageRequest? Image => ImageRequest.ForFile(CoverFile);
 
     public string Summary => string.Join(
         ", ",

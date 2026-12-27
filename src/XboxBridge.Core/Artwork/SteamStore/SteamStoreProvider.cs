@@ -4,7 +4,7 @@ using XboxBridge.Core.Abstractions;
 
 namespace XboxBridge.Core.Artwork.SteamStore;
 
-public class SteamStoreProvider(HttpClient http) : IArtProvider
+public class SteamStoreProvider(HttpClient http, TimeProvider? time = null) : IArtProvider
 {
     private const string Search = "https://store.steampowered.com/api/storesearch/";
     private const string Items = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1";
@@ -70,7 +70,8 @@ public class SteamStoreProvider(HttpClient http) : IArtProvider
     private async Task<T?> GetAsync<T>(string url, CancellationToken ct)
         where T : class
     {
-        using HttpResponseMessage response = await http.GetAsync(url, ct);
+        using HttpResponseMessage response = await ArtReply.SendAsync(
+            http, () => new HttpRequestMessage(HttpMethod.Get, url), time ?? TimeProvider.System, ct);
         return await ArtReply.ReadAsync<T>(response, ct);
     }
 

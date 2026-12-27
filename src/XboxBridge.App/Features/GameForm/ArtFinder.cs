@@ -123,5 +123,5 @@ public sealed class ArtFinder(
 
     private IArtProvider ProviderOf(GameMatch match) => _providers.First(provider => provider.Source == match.Source);
 
-    private static string NameOf(ArtSource source) => source is ArtSource.Steam ? "Steam" : "SteamGridDB";
+    public static string NameOf(ArtSource source) => source is ArtSource.Steam ? "Steam" : "SteamGridDB";
 }

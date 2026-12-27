@@ -22,6 +22,7 @@ public sealed class AddGamesViewModelTests
     private readonly FakeDownloader _downloads = new();
     private readonly FakeSource _source = new();
     private readonly TitleArt _art = new();
+    private readonly FakeArtProvider _steam = new(ArtSource.Steam);
     private readonly List<Notice?> _notices = [];
     private readonly LibraryWork _work = new();
     private readonly LibraryPaths _paths;
@@ -42,7 +43,7 @@ public sealed class AddGamesViewModelTests
         _xboxApp = new XboxAppState(_xbox, _library, _work, Tell, NullLogger<XboxAppState>.Instance);
         _view = new AddGamesViewModel(
             [_source],
-            new ReviewService([_art], links, _state, NullLogger<ReviewService>.Instance),
+            new ReviewService([_art, _steam], links, _state, NullLogger<ReviewService>.Instance),
             new GameLibraryService(
                 _library,
                 _state,
@@ -234,6 +235,88 @@ public sealed class AddGamesViewModelTests
     }
 
     [TestMethod]
+    public async Task Scan_SiteThatDoesNotAnswer_IsToldOnce()
+    {
+        _source.Games = Enumerable.Range(1, 9).Select(number => Game($"Game {number}")).ToArray();
+        _art.Failure = new TaskCanceledException("slow", new TimeoutException());
+
+        await _view.ScanAsync();
+
+        Assert.AreEqual(
+            new Notice(
+                NoticeKind.Warning, "SteamGridDB did not answer, so some covers or matches may be missing. Scan again later."),
+            Assert.ContainsSingle(_notices.OfType<Notice>()));
+
+        _art.Failure = null;
+        await _view.ScanAsync();
+        Assert.IsTrue(_view.Rows.All(row => row.Status is ReviewStatus.Ready));
+        Assert.HasCount(1, _notices.OfType<Notice>());
+    }
+
+    [TestMethod]
+    public async Task Scan_Offline_SaysSo()
+    {
+        _source.Games = [Game("Portal")];
+        _art.Failure = new HttpRequestException(HttpRequestError.NameResolutionError);
+        _steam.SearchFailure = _art.Failure;
+
+        await _view.ScanAsync();
+
+        Assert.AreEqual(
+            "You seem to be offline, so covers and matches could not be looked up. "
+            + "Check your internet connection, then scan again later.",
+            Assert.ContainsSingle(_notices.OfType<Notice>()).Text);
+    }
+
+    [TestMethod]
+    public async Task Scan_SeveralProblems_AreOneMessage()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_paths.ManifestFile)!);
+        File.WriteAllText(_paths.ManifestFile, """{"version":99}""");
+        _source.Games = [Game("Portal")];
+        _source.Skipped = [@"D:\One", @"D:\Two"];
+        _art.Failure = new InvalidApiKeyException();
+        _steam.SearchFailure = new HttpRequestException("down");
+
+        await _view.ScanAsync();
+
+        Notice notice = Assert.ContainsSingle(_notices.OfType<Notice>());
+        Assert.AreEqual((NoticeKind.Warning, NoticeAction.OpenSettings), (notice.Kind, notice.Action));
+        Assert.Contains(ProblemMessages.Describe(new LibraryException(LibraryProblem.UnsupportedFormat)), notice.Text);
+        Assert.Contains(@"These folders could not be read and were skipped: D:\One, D:\Two.", notice.Text);
+        Assert.Contains("did not accept your API key", notice.Text);
+        Assert.Contains("Steam did not answer", notice.Text);
+    }
+
+    [TestMethod]
+    public async Task Scan_NothingFoundBecauseOfASkippedFolder_SaysBoth()
+    {
+        _source.Skipped = [@"D:\One"];
+
+        await _view.ScanAsync();
+
+        Notice notice = Assert.ContainsSingle(_notices.OfType<Notice>());
+        Assert.AreEqual(NoticeKind.Warning, notice.Kind);
+        Assert.StartsWith(@"This folder could not be read and was skipped: D:\One. No games were found", notice.Text);
+    }
+
+    [TestMethod]
+    public async Task Scan_AlreadyAddedGame_ShowsItsOwnTitleAndImage()
+    {
+        const string Image = @"C:\Covers\mine.png";
+        _source.Games = [Game("Portal")];
+        await _library.ApplyAsync(
+            document => document.Add(
+                new LibraryEntry(Guid.NewGuid(), "My Portal", Draft("Portal").ExecutablePath, "", Image), DateTimeOffset.UnixEpoch),
+            CancellationToken.None);
+
+        await _view.ScanAsync();
+
+        Assert.AreEqual(new ImageRequest(new Uri(Image)), Row("My Portal").Image);
+        Assert.AreEqual(0, _art.MostAtOnce);
+    }
+
+    [TestMethod]
     public async Task Scan_SourceFails_IsReported()
     {
         _source.Failure = new IOException("disk");
@@ -422,14 +505,14 @@ public sealed class AddGamesViewModelTests
 
     private sealed class FakeSource : IGameSource
     {
-        public string Name => "Fake";
-
         public IReadOnlyList<ScannedGame> Games { get; set; } = [];
+
+        public IReadOnlyList<string> Skipped { get; set; } = [];
 
         public Exception? Failure { get; set; }
 
-        public Task<IReadOnlyList<ScannedGame>> FindAsync(CancellationToken ct) =>
-            Failure is null ? Task.FromResult(Games) : Task.FromException<IReadOnlyList<ScannedGame>>(Failure);
+        public Task<FoundGames> FindAsync(CancellationToken ct) =>
+            Failure is null ? Task.FromResult(new FoundGames(Games, Skipped)) : Task.FromException<FoundGames>(Failure);
     }
 
     // Knows every game by its exact title.
