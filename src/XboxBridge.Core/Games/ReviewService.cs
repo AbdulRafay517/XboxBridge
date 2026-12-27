@@ -51,7 +51,7 @@ public sealed class ReviewService(
 
         ReviewStatus goneStatus = existing is null ? ReviewStatus.AlreadyAdded : ReviewStatus.Removed;
         long? link = saved.Links.TryGetValue(GameKey.For(executable, arguments), out long linked) ? linked : null;
-        if (gone is { Title: { } title, Cover: { } cover } && gone.SteamGridDbId == link)
+        if (gone is { Title: { } title, Cover: { IsCoverUnknown: false } cover } && gone.SteamGridDbId == link)
         {
             GameDraft before = new(title, executable, arguments, link, ChoiceOf(cover), HomeOf(cover));
             return new ReviewItem(before, goneStatus, NoMatch, game);
@@ -68,7 +68,8 @@ public sealed class ReviewService(
             executable,
             arguments,
             best is { Source: ArtSource.SteamGridDb } ? best.Id : null,
-            found.Covers.Count > 0 ? new CoverChoice.Remote(found.Covers[0].Url) : new CoverChoice.ExecutableIcon());
+            found.Covers.Count > 0 ? new CoverChoice.Remote(found.Covers[0].Url) : new CoverChoice.ExecutableIcon(),
+            gone?.SteamGridDbId == link ? HomeOf(gone?.Cover) : null);
 
         // The status is settled first: a missing home picture never changes it.
         ReviewStatus status = gone is null ? StatusOf(game, found.Match, draft.Cover) : goneStatus;

@@ -13,7 +13,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid Margin="0,0,0,12" ColumnSpacing="12" Visibility="{x:Bind ViewModel.HasOurs, Mode=OneWay}">
+        <Grid Margin="0,0,0,12" ColumnSpacing="12" Visibility="{x:Bind ViewModel.HasTools, Mode=OneWay}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -33,7 +33,8 @@
                 Click="UpdatePictures_Click"
                 Content="Update pictures"
                 IsEnabled="{x:Bind ViewModel.CanUpdatePictures, Mode=OneWay}"
-                ToolTipService.ToolTip="Make the pictures of your added games again" />
+                ToolTipService.ToolTip="Make the pictures of your added games again"
+                Visibility="{x:Bind ViewModel.HasOurs, Mode=OneWay}" />
         </Grid>
 
         <StackPanel

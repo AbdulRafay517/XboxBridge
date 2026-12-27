@@ -423,9 +423,68 @@ public sealed class GameFormViewModelTests
     {
         GameFormViewModel form = await Open(Existing(link: 7, cover: Remote("b.png")));
 
-        Assert.AreEqual("None (blurred cover)", form.Home.SelectedTile?.Name);
+        Assert.IsNull(form.Home.SelectedTile);
+        Assert.AreEqual("Not chosen yet: Update pictures will pick one.", form.Home.Note);
         Assert.HasCount(2, form.Home.Tiles);
         Assert.IsNull((await form.SaveAsync())!.Home); // the user did not say no either
+
+        await form.Home.PickAsync(form.Home.Tiles.Single(tile => tile.Choice is HomeChoice.None));
+        Assert.AreEqual("", form.Home.Note);
+        Assert.AreEqual("None (blurred cover)", form.Home.SelectedTile?.Name);
+        Assert.AreEqual(new HomeChoice.None(), (await form.SaveAsync())!.Home);
+    }
+
+    [TestMethod]
+    public async Task Previews_ShowAPictureFromTheXboxAppAsItWillBeSaved()
+    {
+        using System.Drawing.Bitmap tall = new(300, 900);
+        using MemoryStream stream = new();
+        tall.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+        byte[] theirs = stream.ToArray();
+        GameFormViewModel form = await Open(
+            Existing(link: 7, cover: new CoverChoice.KeepCurrent()), AddFile("166948.png", theirs));
+        CollectionAssert.AreEqual(theirs, form.LibraryPreview);
+        CollectionAssert.AreEqual(theirs, form.HomePreview);
+
+        await form.Home.ChooseAsync(Wide(null));
+        CollectionAssert.AreEqual(CoverComposer.FromCover(theirs), form.LibraryPreview);
+
+        await form.Home.ChooseAsync(new HomeChoice.None());
+        CollectionAssert.AreEqual(theirs, form.LibraryPreview);
+    }
+
+    [TestMethod]
+    public async Task Previews_WhileNothingChanged_ShowTheFileThatStays()
+    {
+        string png = AddFile("current.png", TestImage.Solid(System.Drawing.Color.Red));
+        GameFormViewModel form = Create();
+        form.Open(
+            Existing(cover: new CoverChoice.KeepCurrent()) with { Home = Wide(null) }, [], png, savedHome: Wide(null));
+        await form.LoadAsync();
+
+        CollectionAssert.AreEqual(File.ReadAllBytes(png), form.HomePreview);
+        Assert.Contains("Update pictures", form.PreviewNote);
+
+        await form.Covers.ChooseAsync(new CoverChoice.ExecutableIcon());
+        Assert.AreSame(form.Home.Preview, form.HomePreview);
+        Assert.AreEqual("", form.PreviewNote);
+    }
+
+    [TestMethod]
+    public async Task Previews_SettingOff_AFileWithBothPicturesStaysUntilOneIsChanged()
+    {
+        _state.Update(state => state with { UsesTwoPictures = false });
+        byte[] large = CoverComposer.ToJpeg(TestImage.Solid(System.Drawing.Color.Blue));
+        string file = AddFile("current.svg", TwoPictureFile.Create(CoverComposer.ToJpeg(TestImage.Solid(System.Drawing.Color.Red)), large));
+        GameFormViewModel form = await Open(
+            Existing(cover: new CoverChoice.KeepCurrent()) with { Home = new HomeChoice.KeepCurrent() }, file);
+
+        CollectionAssert.AreEqual(large, form.HomePreview);
+        Assert.AreEqual("", form.PreviewNote);
+
+        await form.Covers.ChooseAsync(new CoverChoice.ExecutableIcon());
+        Assert.AreSame(form.LibraryPreview, form.HomePreview);
+        Assert.Contains("turned off", form.PreviewNote);
     }
 
     [TestMethod]

@@ -50,31 +50,33 @@ public sealed class CoverMaker(CoverStore covers, StateStore state, IImageDownlo
         return saved;
     }
 
-    // Null when the file in the library can stay. What the user did not change comes from that file, so it is neither
-    // lost nor made worse.
+    // True when an edit leaves the file in the library alone, whatever file that is: the user changed neither picture,
+    // or only the choice for Home where no home picture is there or wanted.
+    public static bool KeepsFile(
+        CoverChoice cover, HomeChoice? home, HomeChoice? savedHome, string currentFile, bool usesTwoPictures) =>
+        cover is CoverChoice.KeepCurrent
+        && (home is HomeChoice.KeepCurrent
+            || (!CoverStore.HasTwoPictures(currentFile) && (home == savedHome || !MakesTwo(home, usesTwoPictures))));
+
+    // Null when the file in the library stays. What the user did not change comes from that file, so it is neither lost
+    // nor made worse.
     public async Task<byte[]?> EditAsync(
         GameDraft draft, HomeChoice? savedHome, string currentFile, CancellationToken ct)
     {
-        bool hasTwo = CoverStore.HasTwoPictures(currentFile);
-        bool isUnchanged = draft.Cover is CoverChoice.KeepCurrent
-            && (draft.Home is HomeChoice.KeepCurrent || (!hasTwo && draft.Home == savedHome));
-        HomeChoice? home = draft.Home is HomeChoice.KeepCurrent && !hasTwo ? savedHome : draft.Home;
-        if (isUnchanged && MakesTwo(home) == hasTwo)
+        if (KeepsFile(draft.Cover, draft.Home, savedHome, currentFile, state.Current.UsesTwoPictures))
         {
             return null;
         }
 
-        try
+        HomeChoice? home = draft.Home;
+        if (home is HomeChoice.KeepCurrent
+            && (!CoverStore.HasTwoPictures(currentFile)
+                || (IsPicture(savedHome) && await ReadWholeAsync(currentFile, ct).ConfigureAwait(false) is null)))
         {
-            return await MakeAsync(draft.Cover, home, draft.ExecutablePath, currentFile, ct).ConfigureAwait(false);
+            home = savedHome; // the file has none, or is damaged
         }
-        catch (Exception e) when (isUnchanged && ExpectedFailure.Is(e, ct))
-        {
-            // Only the setting asks for another file, which must not stop the user from changing a title.
-            log.LogWarning("Keeping the picture as it is: {ErrorType}", e.GetType().Name);
-            log.LogDebug(e, "Making the picture again failed");
-            return null;
-        }
+
+        return await MakeAsync(draft.Cover, home, draft.ExecutablePath, currentFile, ct).ConfigureAwait(false);
     }
 
     // Makes the file the current setting asks for, or gives null when it is there already. A file that is gone or
@@ -82,12 +84,12 @@ public sealed class CoverMaker(CoverStore covers, StateStore state, IImageDownlo
     public async Task<byte[]?> UpdateAsync(
         OwnedCover? saved, HomeChoice? home, string executablePath, string currentFile, CancellationToken ct)
     {
-        SavedPictures? now = await CoverStore.ReadAsync(currentFile, ct).ConfigureAwait(false);
+        SavedPictures? now = await ReadWholeAsync(currentFile, ct).ConfigureAwait(false);
         if (now is null)
         {
-            return saved is null
-                ? throw new InvalidImageException()
-                : await MakeAsync(ChoiceOf(saved), home, executablePath, currentFile, ct).ConfigureAwait(false);
+            return KnowsCover(saved)
+                ? await MakeAsync(ChoiceOf(saved), home, executablePath, currentFile, ct).ConfigureAwait(false)
+                : throw new InvalidImageException();
         }
 
         if (now.Large is not null && home is not HomeChoice.None)
@@ -99,6 +101,10 @@ public sealed class CoverMaker(CoverStore covers, StateStore state, IImageDownlo
             ? null
             : await MakeAsync(new CoverChoice.KeepCurrent(), home, executablePath, currentFile, ct).ConfigureAwait(false);
     }
+
+    // The cover for a picture that was set in the Xbox app, which may have any shape.
+    public static byte[] CoverFrom(string currentFile, byte[] picture) =>
+        CoverStore.IsOurs(currentFile) ? picture : CoverComposer.FromCover(picture);
 
     // Runs a few at a time, because each one may be a download.
     public static async Task ForAllAsync(
@@ -116,7 +122,20 @@ public sealed class CoverMaker(CoverStore covers, StateStore state, IImageDownlo
             }).ConfigureAwait(false);
     }
 
-    private bool MakesTwo(HomeChoice? home) => state.Current.UsesTwoPictures && home is not (null or HomeChoice.None);
+    private static bool IsPicture(HomeChoice? home) => home is HomeChoice.Remote or HomeChoice.LocalFile;
+
+    private static bool MakesTwo(HomeChoice? home, bool usesTwoPictures) =>
+        usesTwoPictures && home is not (null or HomeChoice.None);
+
+    private bool MakesTwo(HomeChoice? home) => MakesTwo(home, state.Current.UsesTwoPictures);
+
+    // Null when the file is gone, or one of its pictures cannot be used.
+    private static async Task<SavedPictures?> ReadWholeAsync(string file, CancellationToken ct) =>
+        await CoverStore.ReadAsync(file, ct).ConfigureAwait(false) is { } pictures
+        && CoverComposer.IsUsable(pictures.Small)
+        && (pictures.Large is null || CoverComposer.IsUsable(pictures.Large))
+            ? pictures
+            : null;
 
     private async Task<byte[]> MakeAsync(
         CoverChoice cover, HomeChoice? home, string executablePath, string currentFile, CancellationToken ct)
@@ -125,7 +144,7 @@ public sealed class CoverMaker(CoverStore covers, StateStore state, IImageDownlo
             ? await CoverStore.ReadAsync(currentFile, ct).ConfigureAwait(false) ?? throw new InvalidImageException()
             : null;
         byte[] small = cover is CoverChoice.KeepCurrent
-            ? CoverStore.IsOurs(currentFile) ? now!.Small : CoverComposer.FromCover(now!.Small)
+            ? CoverFrom(currentFile, now!.Small)
             : await ComposeAsync(cover, executablePath, ct).ConfigureAwait(false);
         if (!MakesTwo(home))
         {

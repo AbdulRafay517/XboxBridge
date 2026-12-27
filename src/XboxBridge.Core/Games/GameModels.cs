@@ -47,8 +47,8 @@ public sealed record ListedGame(
 
 public sealed record AddResult(int Added, IReadOnlyList<string> UsedIconInstead, IReadOnlyList<string> Skipped);
 
-// Failed names the games that keep their old picture because the new one could not be made.
-public sealed record UpdateResult(int Updated, IReadOnlyList<string> Failed, bool NeedsApiKey);
+// Found counts the updated games whose picture for Home was looked up just now. Failed names the games that keep their old picture because the new one could not be made.
+public sealed record UpdateResult(int Updated, int Found, IReadOnlyList<string> Failed, bool NeedsApiKey);
 
 // Covers prepared so far. When all are done, saving to the library begins.
 public sealed record AddProgress(int Done, int Total);

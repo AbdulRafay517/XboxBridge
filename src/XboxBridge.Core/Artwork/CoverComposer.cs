@@ -58,6 +58,19 @@ public static class CoverComposer
 
     public static bool IsJpeg(ReadOnlySpan<byte> image) => image.StartsWith<byte>([0xFF, 0xD8, 0xFF]);
 
+    public static bool IsUsable(byte[] image)
+    {
+        try
+        {
+            using Bitmap loaded = Load(image);
+            return true;
+        }
+        catch (InvalidImageException)
+        {
+            return false;
+        }
+    }
+
     // An image that is a JPEG already stays as it is, because saving it again would lose a little each time.
     public static byte[] ToJpeg(byte[] image)
     {

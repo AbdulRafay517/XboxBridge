@@ -33,13 +33,15 @@ internal static class GameLinks
     // What stays as it is keeps its record, so it can still be made again.
     public static OwnedCover? Saved(CoverChoice cover, HomeChoice? home, OwnedCover? current)
     {
-        if (cover is CoverChoice.KeepCurrent && home is HomeChoice.KeepCurrent)
+        bool isCoverUnknown = cover is CoverChoice.KeepCurrent && !KnowsCover(current);
+        if (cover is CoverChoice.KeepCurrent && (home is HomeChoice.KeepCurrent || (current is null && home is null)))
         {
             return current;
         }
 
         OwnedCover saved = (cover is CoverChoice.KeepCurrent ? ChoiceOf(current) : cover) switch
         {
+            _ when isCoverUnknown => new OwnedCover(IsCoverUnknown: true),
             CoverChoice.Remote remote => new OwnedCover(Cover: remote.Url),
             CoverChoice.LocalFile local => new OwnedCover(File: local.Path),
             _ => new OwnedCover(IsIcon: true),
@@ -53,12 +55,15 @@ internal static class GameLinks
         };
     }
 
+    // Not for a game that was only recognised by its image file.
+    public static bool KnowsCover(OwnedCover? cover) => cover is { IsCoverUnknown: false };
+
     // Older versions saved only the wide art when that was the cover, so there it stays the cover too.
     public static CoverChoice ChoiceOf(OwnedCover? cover) => cover switch
     {
         { Cover: { } url } => new CoverChoice.Remote(url),
         { File: { } file } => new CoverChoice.LocalFile(file),
-        { WideArt: { } art, IsIcon: false } => new CoverChoice.Remote(art),
+        { WideArt: { } art, IsIcon: false, IsCoverUnknown: false } => new CoverChoice.Remote(art),
         _ => new CoverChoice.ExecutableIcon(),
     };
 

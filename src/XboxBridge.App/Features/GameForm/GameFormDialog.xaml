@@ -251,8 +251,8 @@
                     <TextBlock
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         Style="{StaticResource CaptionTextBlockStyle}"
-                        Text="Different pictures are turned off in Settings, so Home shows the cover too."
-                        Visibility="{x:Bind local:GameFormDialog.VisibleUnless(ViewModel.UsesTwoPictures), Mode=OneWay}" />
+                        Text="{x:Bind ViewModel.PreviewNote, Mode=OneWay}"
+                        Visibility="{x:Bind local:GameFormDialog.VisibleIfText(ViewModel.PreviewNote), Mode=OneWay}" />
                     <local:PicturePart
                         Header="Library cover"
                         OwnImageKey="I"

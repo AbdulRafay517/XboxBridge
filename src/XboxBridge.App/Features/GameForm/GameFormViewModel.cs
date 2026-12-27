@@ -28,6 +28,9 @@ public sealed partial class GameFormViewModel : ObservableObject
 
     private readonly CancellationTokenSource _closing = new();
     private bool _isInLibrary;
+    private bool _hasTwoPictures;
+    private string _currentImage = "";
+    private HomeChoice? _savedHome;
     private bool _isTitleTyped;
     private bool _isSuggesting;
     private bool _isSearchTyped;
@@ -62,13 +65,23 @@ public sealed partial class GameFormViewModel : ObservableObject
 
     public HomePicker Home { get; }
 
+    // Why the Home preview is not what was chosen, or empty.
+    public string PreviewNote =>
+        KeepsFile && _hasTwoPictures ? ""
+        : !UsesTwoPictures ? "Different pictures are turned off in Settings, so Home shows the cover too."
+        : KeepsFile && Home.Home is HomeChoice.Remote or HomeChoice.LocalFile
+            ? "Home does not show the chosen picture yet. Update pictures will put it there."
+        : "";
+
     // From the settings. Without it Home shows the same picture as the Library.
     public bool UsesTwoPictures { get; private set; } = true;
 
     // What each place will really show.
-    public byte[]? LibraryPreview => Covers.Preview;
+    public byte[]? LibraryPreview =>
+        Covers.Cover is CoverChoice.KeepCurrent && !KeepsFile ? Covers.CurrentAsCover ?? Covers.Preview : Covers.Preview;
 
-    public byte[]? HomePreview => UsesTwoPictures && Home.Preview is { Length: > 0 } picture ? picture : Covers.Preview;
+    public byte[]? HomePreview =>
+        (KeepsFile ? _hasTwoPictures : UsesTwoPictures) && Home.Preview is { Length: > 0 } picture ? picture : LibraryPreview;
 
     public bool IsHomeLoading => Covers.IsPreviewLoading || Home.IsPreviewLoading;
 
@@ -123,6 +136,9 @@ public sealed partial class GameFormViewModel : ObservableObject
 
     public bool IsSearching => _searches.IsBusy;
 
+    // Saving leaves the game's image file as it is, so the previews show that file.
+    private bool KeepsFile => CoverMaker.KeepsFile(Covers.Cover, Home.Home, _savedHome, _currentImage, UsesTwoPictures);
+
     private bool IsLoadingArt => _art.IsBusy;
 
     // Not while a picture loads: the game before would lend this one its cover, or a broken image would be saved.
@@ -145,10 +161,17 @@ public sealed partial class GameFormViewModel : ObservableObject
     // Fills the fields; LoadAsync does everything that takes time.
     // The current image is the cover file of a game in the library, or empty if it has none.
     public void Open(
-        GameDraft? existing, IReadOnlyList<ExecutableCandidate> executables, string? currentImage, Notice? message = null)
+        GameDraft? existing,
+        IReadOnlyList<ExecutableCandidate> executables,
+        string? currentImage,
+        Notice? message = null,
+        HomeChoice? savedHome = null)
     {
         Message = message;
         _isInLibrary = currentImage is not null;
+        _currentImage = currentImage ?? "";
+        _hasTwoPictures = CoverStore.HasTwoPictures(_currentImage);
+        _savedHome = savedHome;
         Executables = executables.Select(candidate => candidate.Path).ToArray();
         if (existing is null)
         {
@@ -313,9 +336,10 @@ public sealed partial class GameFormViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsHomeLoading));
                 OnPropertyChanged(nameof(HomeNeedsPlaceholder));
                 break;
-            case nameof(PicturePicker.Preview):
-                OnPropertyChanged(nameof(HomePreview));
-                OnPropertyChanged(nameof(LibraryPreview));
+
+            // Each preview depends on both choices.
+            case nameof(PicturePicker.Preview) or nameof(PicturePicker.SelectedTile):
+                PreviewsChanged();
                 break;
         }
     }
@@ -331,8 +355,14 @@ public sealed partial class GameFormViewModel : ObservableObject
             _log.LogFailure(e, "Reading the settings"); // saving will say so too
         }
 
-        OnPropertyChanged(nameof(UsesTwoPictures));
+        PreviewsChanged();
+    }
+
+    private void PreviewsChanged()
+    {
+        OnPropertyChanged(nameof(LibraryPreview));
         OnPropertyChanged(nameof(HomePreview));
+        OnPropertyChanged(nameof(PreviewNote));
     }
 
     private void SuggestTitle(string title)

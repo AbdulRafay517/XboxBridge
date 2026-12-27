@@ -71,8 +71,10 @@ public sealed class HomePicker : PicturePicker
 
     protected override bool IsOwnImage(PictureChoice? choice) => choice is HomeChoice.LocalFile;
 
-    protected override string NoteFor(Art art) => art.WideProblem ?? (art.Wide is { Count: 0 }
-        ? "This game has no wide art here. You can use your own image."
+    protected override string NoteFor(Art art) => art.WideProblem
+        ?? (!HasLookedUp ? Home is null ? "Not chosen yet: Home shows the blurred cover." : ""
+        : art.Wide is { Count: 0 } ? "This game has no wide art here. You can use your own image."
+        : Home is null ? "Not chosen yet: Update pictures will pick one."
         : "");
 
     protected override (PictureChoice? Next, PictureChoice? Safe) ChooseFor(Art art)

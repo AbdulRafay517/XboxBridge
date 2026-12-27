@@ -25,7 +25,7 @@ public sealed partial class PictureUpdate(
 
     public int Maximum => Math.Max(Total, 1);
 
-    // Done is false when it was stopped or failed, so that it still makes sense to suggest it.
+    // Done is false when it was stopped or failed for every game, so that it still makes sense to suggest it.
     public async Task<(Notice Outcome, bool IsDone)> RunAsync()
     {
         using CancellationTokenSource running = new();
@@ -36,10 +36,10 @@ public sealed partial class PictureUpdate(
         showProgress("Preparing pictures...");
         try
         {
-            UpdateResult result = new(0, [], false);
+            UpdateResult result = new(0, 0, [], false);
             Progress<AddProgress> progress = new(ShowProgress);
             await work.RunAsync(async () => result = await games.UpdatePicturesAsync(progress, running.Token), Cancel);
-            return (Describe(result), true);
+            return (Describe(result), result.Updated > 0 || result.Failed.Count == 0);
         }
         catch (OperationCanceledException) when (running.IsCancellationRequested)
         {
@@ -96,6 +96,11 @@ public sealed partial class PictureUpdate(
             1 => "Updated the pictures of 1 game.",
             int count => $"Updated the pictures of {count} games.",
         }];
+        if (result.Found > 0)
+        {
+            text.Add("Have a look at Home. If a logo is hard to read, open Edit and turn off Show the logo.");
+        }
+
         if (result.Failed.Count > 0)
         {
             text.Add($"These could not be updated and keep their old picture: {string.Join(", ", result.Failed)}.");

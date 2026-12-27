@@ -70,7 +70,7 @@ public sealed class GameLibraryService(
     // Cancelling works until the library is written. A game whose picture cannot be made keeps its old one.
     public async Task<UpdateResult> UpdatePicturesAsync(IProgress<AddProgress>? progress, CancellationToken ct)
     {
-        UpdateResult result = new(0, [], false);
+        UpdateResult result = new(0, 0, [], false);
         await RunAsync(
             async () =>
             {

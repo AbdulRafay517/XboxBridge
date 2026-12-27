@@ -1,8 +1,10 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using XboxBridge.App.Features.MyGames;
 using XboxBridge.App.Shared;
+using XboxBridge.Core.Artwork.SteamGridDb;
 using XboxBridge.Core.Games;
 using XboxBridge.Core.XboxLibrary;
+using XboxBridge.Tests.Artwork;
 using XboxBridge.Tests.Games;
 
 namespace XboxBridge.Tests.App;
@@ -366,6 +368,53 @@ public sealed class MyGamesViewModelTests
         Assert.IsFalse(_view.HasPictureHint);
         Assert.IsTrue(_view.IsIdle);
         Assert.IsTrue(new Core.Storage.StateStore(_app.StateFolder).Current.IsPictureHintDone);
+    }
+
+    [TestMethod]
+    public async Task UpdatePictures_EveryGameFails_KeepsTheHint()
+    {
+        await AddOldAsync("Braid");
+        _app.Downloads.Failures[new Uri("https://example.com/Braid.png")] = new HttpRequestException("gone");
+
+        await _view.UpdatePicturesAsync();
+
+        Assert.AreEqual(NoticeKind.Warning, _app.LastNotice?.Kind);
+        Assert.IsTrue(_view.HasPictureHint);
+    }
+
+    [TestMethod]
+    public async Task UpdatePictures_FoundWideArt_AsksToCheckTheLogo()
+    {
+        FakeHttp site = new(_ => FakeHttp.Json("{\"success\":true,\"data\":[{\"url\":\"https://example.com/wide.png\"}]}"));
+        _app.State.ApiKey = "test-key-123";
+        GameLibraryService games = TestGames.Service(
+            _app.Paths, _app.Library, _app.State, _app.Downloads, _app.Time, new SteamGridDbProvider(new HttpClient(site), () => "test-key-123"));
+        MyGamesViewModel view = new(
+            games, _app.State, _app.XboxApp, _app.Work, _app.Time, _app.Tell, NullLogger<MyGamesViewModel>.Instance);
+        await games.AddAsync([_app.Draft("Braid") with { SteamGridDbId = 7 }], null, CancellationToken.None);
+        await view.LoadAsync();
+
+        await view.UpdatePicturesAsync();
+
+        Assert.AreEqual(
+            "Updated the pictures of 1 game. Have a look at Home. If a logo is hard to read, open Edit and turn off "
+            + $"Show the logo. {Restart}",
+            _app.LastNotice?.Text);
+    }
+
+    [TestMethod]
+    public async Task Filter_ShowsForALongList_WithoutAnyGameOfOurs()
+    {
+        foreach (int number in Enumerable.Range(1, 11))
+        {
+            await _app.AddTheirsAsync($"Game {number}");
+        }
+
+        await _view.LoadAsync();
+
+        Assert.IsTrue(_view.HasFilter);
+        Assert.IsTrue(_view.HasTools);
+        Assert.IsFalse(_view.HasOurs);
     }
 
     [TestMethod]

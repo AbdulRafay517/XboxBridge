@@ -70,8 +70,8 @@ public sealed class CoverStore(LibraryPaths paths, ILogger<CoverStore> log)
         string extension = image.AsSpan().StartsWith("<svg"u8) ? TwoPictures : OnePicture;
         FileInfo file = new(Path.Combine(paths.ImagesFolder, $"{Prefix}{id:D}-{hash}{extension}"));
 
-        // The same cover may be on screen in the Xbox app; only a half-written one needs replacing.
-        if (!file.Exists || file.Length != image.Length)
+        // The same cover may be on screen in the Xbox app; only a damaged one needs replacing.
+        if (!file.Exists || file.Length != image.Length || !File.ReadAllBytes(file.FullName).AsSpan().SequenceEqual(image))
         {
             Directory.CreateDirectory(paths.ImagesFolder);
             File.WriteAllBytes(file.FullName, image);

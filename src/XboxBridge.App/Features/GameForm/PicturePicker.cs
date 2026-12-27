@@ -15,6 +15,7 @@ public abstract partial class PicturePicker : ObservableObject
     private readonly Stack<PictureChoice?> _fallbacks = [];
 
     private PictureChoice? _ownImage;
+    private bool _isNoteHidden;
 
     protected PicturePicker(ArtFinder finder, Action<Notice?> tell)
     {
@@ -58,12 +59,20 @@ public abstract partial class PicturePicker : ObservableObject
 
     protected Art Found { get; private set; } = Art.None;
 
+    // False for a game that is not linked, and until the art is there.
+    protected bool HasLookedUp => !ReferenceEquals(Found, Art.None);
+
     // The image file of a game that is in the library.
     protected string? CurrentImage { get; private set; }
 
     public void Close() => _previews.Close();
 
-    public void ClearNote() => Note = "";
+    // Until the next pictures are there, the note would be about the game before.
+    public void ClearNote()
+    {
+        _isNoteHidden = true;
+        Note = "";
+    }
 
     public void Tell(Notice? notice) => _tell(notice);
 
@@ -71,7 +80,7 @@ public abstract partial class PicturePicker : ObservableObject
     public Task ShowArtAsync(Art art, bool isNewGame)
     {
         Found = art;
-        Note = ReferenceEquals(art, Art.None) ? "" : NoteFor(art);
+        _isNoteHidden = false;
         if (!isNewGame)
         {
             ShowTiles();
@@ -91,6 +100,9 @@ public abstract partial class PicturePicker : ObservableObject
     }
 
     public Task ChooseOwnImageAsync(string path) => ChooseAsync(OwnImage(path));
+
+    // For a click. The list also reports the tile that the form itself selected, which is no choice of the user.
+    public Task PickAsync(PictureTile tile) => tile == SelectedTile ? Task.CompletedTask : ChooseAsync(tile.Choice);
 
     public Task ChooseAsync(PictureChoice? choice)
     {
@@ -139,11 +151,12 @@ public abstract partial class PicturePicker : ObservableObject
         [
             .. kept
                 .Distinct()
-                .Where(choice => choice is not null && !tiles.Exists(tile => tile.Shows(choice)))
+                .Where(choice => choice is not null && !tiles.Exists(tile => tile.Choice == choice))
                 .Select(choice => KeptTile(choice!, choice == _ownImage ? "Your image" : choice == Original ? $"Current {Noun}" : $"Chosen {Noun}")),
             .. tiles,
         ];
-        SelectedTile = Tiles.FirstOrDefault(tile => tile.Shows(Choice));
+        Note = _isNoteHidden ? "" : NoteFor(Found);
+        SelectedTile = Tiles.FirstOrDefault(tile => tile.Choice == Choice);
 
         // The list control forgets its selection when it gets new items, even if the choice is the same.
         OnPropertyChanged(nameof(SelectedTile));

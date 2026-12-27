@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 namespace XboxBridge.Core.Storage;
 
 // Where a game's pictures came from. Cover, File and IsIcon are about the Library; the others are about Home.
-// All empty means the program's icon. Before there were two pictures, WideArt alone was the picture in both places.
+// All empty means the program's icon, unless IsCoverUnknown says that only the home picture is known. Before there were two pictures, WideArt alone was the picture in both places.
 public sealed record OwnedCover(
     Uri? Cover = null,
     Uri? WideArt = null,
@@ -14,7 +14,8 @@ public sealed record OwnedCover(
     string? File = null,
     bool IsIcon = false,
     string? HomeFile = null,
-    bool IsHomeUnwanted = false);
+    bool IsHomeUnwanted = false,
+    bool IsCoverUnknown = false);
 
 // The details are null in a record that does not have them. The key is also null once another record has it.
 public sealed record OwnedGame(

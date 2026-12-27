@@ -1,4 +1,5 @@
 using XboxBridge.App.Shared;
+using XboxBridge.Core.Abstractions;
 using XboxBridge.Core.Games;
 
 namespace XboxBridge.App.Features.GameForm;
@@ -17,6 +18,9 @@ public sealed class CoverPicker : PicturePicker
         _maker = maker;
         Start(Icon, null, null);
     }
+
+    // The current picture as a cover, for when the file has to be made again.
+    public byte[]? CurrentAsCover { get; private set; }
 
     public CoverChoice Cover => (CoverChoice)Choice!;
 
@@ -53,7 +57,7 @@ public sealed class CoverPicker : PicturePicker
 
     protected override bool IsOwnImage(PictureChoice? choice) => choice is CoverChoice.LocalFile;
 
-    protected override string NoteFor(Art art) => art.Problem ?? (art.Covers is { Count: 0 }
+    protected override string NoteFor(Art art) => art.Problem ?? (art.Covers is { Count: 0 } && HasLookedUp
         ? "This game has no covers here. Use your own image or the program's icon."
         : "");
 
@@ -70,10 +74,25 @@ public sealed class CoverPicker : PicturePicker
 
     protected override bool IsNothing(PictureChoice? choice) => choice == Icon;
 
-    protected override async Task<byte[]> ComposeAsync(PictureChoice? choice, CancellationToken ct) =>
-        choice is CoverChoice.KeepCurrent
-            ? (await ReadCurrentAsync(ct)).Small
-            : await _maker.ComposeAsync((CoverChoice)choice!, _executable, ct);
+    protected override async Task<byte[]> ComposeAsync(PictureChoice? choice, CancellationToken ct)
+    {
+        if (choice is not CoverChoice.KeepCurrent)
+        {
+            return await _maker.ComposeAsync((CoverChoice)choice!, _executable, ct);
+        }
+
+        byte[] picture = (await ReadCurrentAsync(ct)).Small;
+        try
+        {
+            CurrentAsCover = CoverMaker.CoverFrom(CurrentImage!, picture);
+        }
+        catch (InvalidImageException)
+        {
+            CurrentAsCover = null; // saving will say so, if the file has to be made again
+        }
+
+        return picture;
+    }
 
     private ImageRequest? ImageOf(PictureChoice choice) => choice switch
     {

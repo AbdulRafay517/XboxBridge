@@ -36,9 +36,10 @@ public sealed partial class GameFormDialog : ContentDialog
         GameDraft? existing,
         IReadOnlyList<ExecutableCandidate> executables,
         string? currentImage,
-        Notice? message)
+        Notice? message,
+        HomeChoice? savedHome)
     {
-        ViewModel.Open(existing, executables, currentImage, message);
+        ViewModel.Open(existing, executables, currentImage, message, savedHome);
         XamlRoot = root;
         InitializeComponent();
         Title = existing is null ? "Add a game" : "Edit game";
@@ -57,9 +58,10 @@ public sealed partial class GameFormDialog : ContentDialog
         GameDraft? existing,
         IReadOnlyList<ExecutableCandidate> executables,
         string? currentImage = null,
-        Notice? message = null)
+        Notice? message = null,
+        HomeChoice? savedHome = null)
     {
-        GameFormDialog dialog = new(root, existing, executables, currentImage, message);
+        GameFormDialog dialog = new(root, existing, executables, currentImage, message, savedHome);
         await dialog.ShowAsync();
         if (dialog._opensSettings)
         {

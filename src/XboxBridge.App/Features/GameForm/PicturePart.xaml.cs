@@ -30,11 +30,10 @@ public sealed partial class PicturePart : UserControl
 
     private async void TileGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        // The list clears its selection when its items change; only the user's own choice counts. The tile that is
-        // shown for no choice at all is not a choice either.
-        if (Picker is { } picker && TileGrid.SelectedItem is PictureTile tile && tile != picker.SelectedTile)
+        // The list clears its selection when its items change; only the user's own choice counts.
+        if (Picker is { } picker && TileGrid.SelectedItem is PictureTile tile)
         {
-            await picker.ChooseAsync(tile.Choice);
+            await picker.PickAsync(tile);
         }
     }
 

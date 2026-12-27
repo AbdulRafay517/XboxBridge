@@ -65,13 +65,10 @@ public sealed class PictureUpdater(
             ct).ConfigureAwait(false);
 
         Change[] changes = prepared.OfType<Change>().ToArray();
-        if (changes.Length > 0)
-        {
-            await SaveAsync(changes, ct).ConfigureAwait(false);
-        }
-
+        IReadOnlyList<Change> shown = changes.Length > 0 ? await SaveAsync(changes, ct).ConfigureAwait(false) : [];
         return new UpdateResult(
-            changes.Length,
+            shown.Count,
+            shown.Count(change => change.Found is not null),
             games.Where((_, index) => hasFailed[index]).Select(entry => entry.Title).ToArray(),
             needsKey);
     }
@@ -107,11 +104,14 @@ public sealed class PictureUpdater(
             : throw new HttpRequestException("SteamGridDB did not answer.");
     }
 
-    private async Task SaveAsync(Change[] changes, CancellationToken ct)
+    // Returns the changes that reached the library.
+    private async Task<IReadOnlyList<Change>> SaveAsync(Change[] changes, CancellationToken ct)
     {
+        IReadOnlyList<Change> shown = [];
         try
         {
-            await library.ApplyAsync(document => Show(document, changes), ct).ConfigureAwait(false);
+            await library.ApplyAsync(document => shown = Show(document, changes), ct).ConfigureAwait(false);
+            return shown;
         }
         finally
         {
@@ -119,20 +119,24 @@ public sealed class PictureUpdater(
         }
     }
 
-    // May run twice. A game that is gone, or got another picture meanwhile, is left alone.
-    private static void Show(LibraryDocument document, Change[] changes)
+    // May run twice and see its own earlier result. A game that is gone, or got another picture meanwhile, is left alone.
+    private static List<Change> Show(LibraryDocument document, Change[] changes)
     {
+        List<Change> shown = [];
         Dictionary<Guid, LibraryEntry> entries = document.Entries.ToDictionary(entry => entry.Id);
         foreach (Change change in changes)
         {
-            if (entries.TryGetValue(change.Before.Id, out LibraryEntry? entry) && entry.ImagePath == change.Before.ImagePath)
+            if (entries.TryGetValue(change.Before.Id, out LibraryEntry? entry)
+                && (entry.ImagePath == change.Before.ImagePath || entry.ImagePath == change.File))
             {
                 document.Update(entry with { ImagePath = change.File });
+                shown.Add(change);
             }
         }
+
+        return shown;
     }
 
-    // A record that knows no cover stays so: with only a home picture it would look like one from an older version.
     private void RecordFound(Change[] changes)
     {
         try
@@ -146,7 +150,7 @@ public sealed class PictureUpdater(
                 state.Update(current => current with
                 {
                     Owned = current.Owned
-                        .Select(game => game.Cover is not null && found.TryGetValue(game.Id, out HomeChoice? home)
+                        .Select(game => found.TryGetValue(game.Id, out HomeChoice? home)
                             ? game with { Cover = Saved(new CoverChoice.KeepCurrent(), home, game.Cover) }
                             : game)
                         .ToArray(),

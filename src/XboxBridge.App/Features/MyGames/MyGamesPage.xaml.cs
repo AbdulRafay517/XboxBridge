@@ -73,7 +73,7 @@ public sealed partial class MyGamesPage : Page, IMessagePlace
             (MyGameRow)((FrameworkElement)sender).Tag,
             form =>
             {
-                Task<GameDraft?> Show() => GameFormDialog.ShowAsync(root, form.Draft, [], form.CoverFile, form.Problem);
+                Task<GameDraft?> Show() => GameFormDialog.ShowAsync(root, form.Draft, [], form.CoverFile, form.Problem, form.SavedHome);
                 Task<GameDraft?> answer = isClick ? Dialogs.AskAsync(Show) : Dialogs.AskInTurnAsync(Show);
                 isClick = false;
                 return answer;

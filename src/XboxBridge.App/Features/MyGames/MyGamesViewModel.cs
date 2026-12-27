@@ -8,8 +8,9 @@ using XboxBridge.Core.XboxLibrary;
 
 namespace XboxBridge.App.Features.MyGames;
 
-// What the form opens with. The problem says why it is open again.
-public sealed record EditForm(GameDraft Draft, string CoverFile, Notice? Problem);
+// What the form opens with. The problem says why it is open again. SavedHome is the game's own choice, which the draft
+// may differ from by then.
+public sealed record EditForm(GameDraft Draft, string CoverFile, Notice? Problem, HomeChoice? SavedHome);
 
 // Lives as long as the app, so a change still under way is visible when the user comes back to the page.
 public sealed partial class MyGamesViewModel : ObservableObject
@@ -87,6 +88,9 @@ public sealed partial class MyGamesViewModel : ObservableObject
 
     public bool HasOurs => !HasProblem && _all.Any(row => row.IsOurs);
 
+    // What is above the list.
+    public bool HasTools => HasOurs || HasFilter;
+
     public bool CanUpdatePictures => HasOurs && IsIdle && _xboxApp.IsFound && !IsStateReadOnly;
 
     // Until it has been closed or followed once.
@@ -135,7 +139,7 @@ public sealed partial class MyGamesViewModel : ObservableObject
     public async Task EditInFormAsync(
         MyGameRow row, Func<EditForm, Task<GameDraft?>> ask, Func<GameDraft, Task<bool>> confirm)
     {
-        EditForm form = new(row.ToDraft(), row.CoverFile, null);
+        EditForm form = new(row.ToDraft(), row.CoverFile, null, row.Game.Home);
         try
         {
             while (await ask(form) is { } draft)
@@ -152,7 +156,8 @@ public sealed partial class MyGamesViewModel : ObservableObject
                     return;
                 }
 
-                form = new EditForm(draft, Find(row.Id)?.CoverFile ?? form.CoverFile, problem);
+                MyGameRow now = Find(row.Id) ?? row;
+                form = new EditForm(draft, now.CoverFile, problem, now.Game.Home);
             }
         }
         catch (Exception e)
@@ -286,6 +291,7 @@ public sealed partial class MyGamesViewModel : ObservableObject
         OnPropertyChanged(nameof(HasFilter));
         OnPropertyChanged(nameof(HasNoMatches));
         OnPropertyChanged(nameof(HasOurs));
+        OnPropertyChanged(nameof(HasTools));
         OnPropertyChanged(nameof(CanUpdatePictures));
         OnPropertyChanged(nameof(HasPictureHint));
     }

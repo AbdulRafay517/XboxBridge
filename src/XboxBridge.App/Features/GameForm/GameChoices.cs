@@ -47,8 +47,5 @@ public sealed record PictureTile(string Name, ImageRequest? Image, PictureChoice
     // A finished cover shows its centre, as in the Library; any other image is shown whole.
     public bool ShowsCentre => Choice is CoverChoice.ExecutableIcon or CoverChoice.KeepCurrent;
 
-    // No choice at all looks the same as asking for no picture.
-    public bool Shows(PictureChoice? choice) => choice == Choice || (choice is null && IsText);
-
     public override string ToString() => Name;
 }
