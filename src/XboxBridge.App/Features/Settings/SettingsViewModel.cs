@@ -91,7 +91,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             UsesTwoPictures = isWanted;
             _notify(!hasGames ? null : new Notice(
                 NoticeKind.Info,
-                "This counts for games you save from now on. To change the games you added before, update their pictures.",
+                "This counts for games you add and pictures you choose from now on. To change the games you already added, update their pictures.",
                 NoticeAction.UpdatePictures));
         }
         catch (Exception e)
