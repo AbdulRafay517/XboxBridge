@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.16" />
     <PackageReference Include="MSTest" Version="4.0.2" />
@@ -8,6 +9,19 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\XboxBridge.Core\XboxBridge.Core.csproj" />
+  </ItemGroup>
+
+  <!-- App code without WinUI types. The app itself cannot be referenced from here. -->
+  <ItemGroup>
+    <Compile Include="..\..\src\XboxBridge.App\Shared\ImageRequest.cs" Link="App\ImageRequest.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Shared\LatestOnly.cs" Link="App\LatestOnly.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Shared\Notice.cs" Link="App\Notice.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Shared\ProblemMessages.cs" Link="App\ProblemMessages.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\AddGames\GameRow.cs" Link="App\GameRow.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\AddGames\AddGamesViewModel.cs" Link="App\AddGamesViewModel.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\GameForm\ArtFinder.cs" Link="App\ArtFinder.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\GameForm\GameChoices.cs" Link="App\GameChoices.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\GameForm\GameFormViewModel.cs" Link="App\GameFormViewModel.cs" />
   </ItemGroup>
 
   <ItemGroup>

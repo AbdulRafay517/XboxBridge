@@ -1,7 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Serilog;
+using XboxBridge.App.Features.AddGames;
+using XboxBridge.App.Features.GameForm;
+using XboxBridge.App.Shared;
 using XboxBridge.App.Shell;
 using XboxBridge.Core;
 
@@ -26,9 +28,7 @@ public partial class App : Application
     public bool TryReport(Exception exception)
     {
         Log.Error(exception, "Unhandled exception");
-        _window?.ShowMessage(
-            InfoBarSeverity.Error,
-            "Something went wrong, and the last action may not have finished. If it keeps happening, restart XboxBridge.");
+        _window?.Show(new Notice(NoticeKind.Error, ProblemMessages.Unknown));
         return _window is not null;
     }
 
@@ -43,7 +43,12 @@ public partial class App : Application
         IServiceCollection services = new ServiceCollection()
             .AddLogging(logging => logging.AddSerilog())
             .AddXboxBridgeCore()
-            .AddSingleton<MainWindow>();
+            .AddSingleton<MainWindow>()
+            .AddSingleton<Notify>(provider => provider.GetRequiredService<MainWindow>().Show)
+            .AddSingleton<ImageLoader>()
+            .AddSingleton<AddGamesViewModel>()
+            .AddTransient<ArtFinder>()
+            .AddTransient<GameFormViewModel>();
 #if DEBUG
         services.AddTestMode();
 #endif

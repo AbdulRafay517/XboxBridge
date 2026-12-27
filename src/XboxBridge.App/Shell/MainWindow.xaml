@@ -62,7 +62,10 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <InfoBar x:Name="MessageBar" Margin="36,16,36,0" />
+                <InfoBar
+                    x:Name="MessageBar"
+                    Margin="{x:Bind shell:MainWindow.MessageMargin(MessageBar.IsOpen), Mode=OneWay}"
+                    Closed="MessageBar_Closed" />
                 <Frame x:Name="PageFrame" Grid.Row="1" IsNavigationStackEnabled="False" />
             </Grid>
         </NavigationView>

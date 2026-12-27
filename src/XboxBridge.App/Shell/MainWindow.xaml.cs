@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -6,6 +7,8 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Graphics;
 using XboxBridge.App.Features.Settings;
+using XboxBridge.App.Shared;
+using XboxBridge.Core.XboxLibrary;
 
 namespace XboxBridge.App.Shell;
 
@@ -18,9 +21,14 @@ public sealed partial class MainWindow : Window
 
     private readonly nint _handle;
     private readonly DispatcherQueueTimer _successTimer;
+    private readonly LibraryStore _library;
+    private readonly ILogger<MainWindow> _log;
+    private Notice? _waiting;
 
-    public MainWindow()
+    public MainWindow(LibraryStore library, ILogger<MainWindow> log)
     {
+        _library = library;
+        _log = log;
         InitializeComponent();
         _handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
         _successTimer = DispatcherQueue.CreateTimer();
@@ -40,18 +48,20 @@ public sealed partial class MainWindow : Window
     }
 
     // Safe to call from any thread.
-    public void ShowMessage(InfoBarSeverity severity, string message) => DispatcherQueue.TryEnqueue(() =>
+    public void Show(Notice? notice) => DispatcherQueue.TryEnqueue(() =>
     {
-        _successTimer.Stop();
-        // Narrator announces the bar when it opens, and only if it already has an automation peer.
-        MessageBar.IsOpen = false;
-        FrameworkElementAutomationPeer.CreatePeerForElement(MessageBar);
-        MessageBar.Severity = severity;
-        MessageBar.Message = message;
-        MessageBar.IsOpen = true;
-        if (severity == InfoBarSeverity.Success)
+        _waiting = null;
+        if (notice is null)
         {
-            _successTimer.Start();
+            CloseMessage();
+        }
+        else if (notice.Kind is NoticeKind.Success && MessageBar is { IsOpen: true, Severity: InfoBarSeverity.Error })
+        {
+            _waiting = notice; // shown once the user has closed the error
+        }
+        else
+        {
+            Open(notice);
         }
     });
 
@@ -67,9 +77,88 @@ public sealed partial class MainWindow : Window
         SetForegroundWindow(_handle);
     });
 
+    public void OpenSettings() => Navigation.SelectedItem = Navigation.SettingsItem;
+
+    public static Thickness MessageMargin(bool isOpen) => isOpen ? new Thickness(36, 16, 36, 0) : default;
+
+    private void Open(Notice notice)
+    {
+        CloseMessage();
+        // Narrator announces the bar when it opens, and only if it already has an automation peer.
+        FrameworkElementAutomationPeer.CreatePeerForElement(MessageBar);
+        MessageBar.Severity = notice.Kind switch
+        {
+            NoticeKind.Success => InfoBarSeverity.Success,
+            NoticeKind.Warning => InfoBarSeverity.Warning,
+            NoticeKind.Error => InfoBarSeverity.Error,
+            _ => InfoBarSeverity.Informational,
+        };
+        MessageBar.Message = notice.Text;
+        MessageBar.ActionButton = ButtonFor(notice.Action);
+        MessageBar.IsOpen = true;
+        if (notice is { Kind: NoticeKind.Success, Action: NoticeAction.None })
+        {
+            _successTimer.Start();
+        }
+    }
+
+    private void CloseMessage()
+    {
+        _successTimer.Stop();
+        MessageBar.IsOpen = false;
+    }
+
+    private Button? ButtonFor(NoticeAction action)
+    {
+        switch (action)
+        {
+            case NoticeAction.OpenSettings:
+                Button settings = new() { Content = "Open Settings" };
+                settings.Click += (_, _) =>
+                {
+                    CloseMessage();
+                    OpenSettings();
+                };
+                return settings;
+            case NoticeAction.RestartXboxApp:
+                Button restart = new() { Content = "Restart Xbox app" };
+                restart.Click += RestartXboxApp_Click;
+                return restart;
+            default:
+                return null;
+        }
+    }
+
+    private async void RestartXboxApp_Click(object sender, RoutedEventArgs e)
+    {
+        ((Button)sender).IsEnabled = false;
+        try
+        {
+            await Task.Run(() => _library.RestartXboxAppAsync(CancellationToken.None));
+            Show(new Notice(NoticeKind.Success, "The Xbox app was restarted."));
+        }
+        catch (Exception error)
+        {
+            _log.LogWarning("Restarting the Xbox app failed: {ErrorType}", error.GetType().Name);
+            _log.LogDebug(error, "Restarting the Xbox app failed");
+            Show(new Notice(NoticeKind.Error, ProblemMessages.Describe(error)));
+        }
+    }
+
+    private void MessageBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        if (args.Reason is InfoBarCloseReason.CloseButton && _waiting is { } notice)
+        {
+            _waiting = null;
+            Open(notice);
+        }
+    }
+
+    private RectInt32 WorkArea() => DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+
     private void SetFirstSize()
     {
-        RectInt32 screen = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        RectInt32 screen = WorkArea();
         SizeInt32 size = ToPixels(FirstSize);
         int width = Math.Min(size.Width, screen.Width);
         int height = Math.Min(size.Height, screen.Height);
@@ -79,11 +168,15 @@ public sealed partial class MainWindow : Window
 
     private void SetMinimumSize()
     {
+        RectInt32 screen = WorkArea();
         SizeInt32 size = ToPixels(MinimumSize);
-        if (AppWindow.Presenter is OverlappedPresenter presenter && presenter.PreferredMinimumWidth != size.Width)
+        int width = Math.Min(size.Width, screen.Width);
+        int height = Math.Min(size.Height, screen.Height);
+        if (AppWindow.Presenter is OverlappedPresenter presenter
+            && (presenter.PreferredMinimumWidth != width || presenter.PreferredMinimumHeight != height))
         {
-            presenter.PreferredMinimumWidth = size.Width;
-            presenter.PreferredMinimumHeight = size.Height;
+            presenter.PreferredMinimumWidth = width;
+            presenter.PreferredMinimumHeight = height;
         }
     }
 
@@ -105,15 +198,15 @@ public sealed partial class MainWindow : Window
     {
         if (args.IsSettingsSelected)
         {
-            Show("Settings", typeof(SettingsPage));
+            Open("Settings", typeof(SettingsPage));
         }
         else if (args.SelectedItem is NavigationPage page)
         {
-            Show(page.Title, page.Page);
+            Open(page.Title, page.Page);
         }
     }
 
-    private void Show(string title, Type page)
+    private void Open(string title, Type page)
     {
         Navigation.Header = title;
         PageFrame.Navigate(page);

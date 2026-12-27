@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="XboxBridge.App.Shared.CoverImage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+
+    <!-- The text beside it names the game, so Narrator skips the picture. -->
+    <Grid
+        AutomationProperties.AccessibilityView="Raw"
+        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+        CornerRadius="{StaticResource ControlCornerRadius}">
+        <FontIcon
+            x:Name="Placeholder"
+            FontSize="20"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Glyph="&#xE8B9;" />
+        <!-- A brush, because an Image that fills its space shows the left side instead of the centre. -->
+        <Rectangle>
+            <Rectangle.Fill>
+                <ImageBrush x:Name="Picture" Stretch="{x:Bind Stretch, Mode=OneWay}" />
+            </Rectangle.Fill>
+        </Rectangle>
+        <ProgressRing
+            x:Name="Ring"
+            Width="20"
+            Height="20"
+            IsActive="False" />
+    </Grid>
+</UserControl>

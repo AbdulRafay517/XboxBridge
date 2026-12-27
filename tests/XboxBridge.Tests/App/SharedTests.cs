@@ -1,0 +1,100 @@
+using System.ComponentModel;
+using XboxBridge.App.Shared;
+using XboxBridge.Core.Abstractions;
+using XboxBridge.Core.Games;
+using XboxBridge.Core.XboxLibrary;
+
+namespace XboxBridge.Tests.App;
+
+[TestClass]
+public sealed class SharedTests
+{
+    [TestMethod]
+    public void EveryLibraryProblem_HasItsOwnMessage()
+    {
+        string[] messages = Enum.GetValues<LibraryProblem>()
+            .Select(problem => ProblemMessages.Describe(new LibraryException(problem)))
+            .ToArray();
+
+        CollectionAssert.AllItemsAreUnique(messages);
+        CollectionAssert.DoesNotContain(messages, ProblemMessages.Unknown);
+        Assert.AreEqual(
+            "The Xbox app overwrote the change. If you're in Xbox mode, try again from the desktop.",
+            ProblemMessages.Describe(new LibraryException(LibraryProblem.ChangesLost)));
+    }
+
+    [TestMethod]
+    public void EveryExpectedFailure_HasAMessage()
+    {
+        Exception[] failures =
+        [
+            new StateReadOnlyException(), new InvalidApiKeyException(), new InvalidImageException(),
+            new HttpRequestException(), new TaskCanceledException(), new TimeoutException(), new IOException(),
+            new UnauthorizedAccessException(), new Win32Exception(2),
+        ];
+
+        foreach (Exception failure in failures)
+        {
+            Assert.AreNotEqual(ProblemMessages.Unknown, ProblemMessages.Describe(failure), failure.GetType().Name);
+        }
+
+        Assert.Contains("Portal", ProblemMessages.Describe(new DuplicateGameException("Portal")));
+        Assert.AreEqual(ProblemMessages.Unknown, ProblemMessages.Describe(new FormatException("secret detail")));
+    }
+
+    [TestMethod]
+    public async Task LatestOnly_DropsTheLateResult_EvenIfItIgnoresCancelling()
+    {
+        LatestOnly work = new();
+        TaskCompletionSource<string> slow = new();
+        List<string> shown = [];
+        Task first = work.RunAsync(_ => slow.Task, Show);
+        await work.RunAsync(_ => Task.FromResult("second"), Show);
+
+        slow.SetResult("first");
+        await first;
+
+        CollectionAssert.AreEqual(new[] { "second" }, shown);
+        Assert.IsFalse(work.IsBusy);
+
+        Task Show(string text, CancellationToken ct)
+        {
+            shown.Add(text);
+            return Task.CompletedTask;
+        }
+    }
+
+    [TestMethod]
+    public async Task LatestOnly_StaleFailureIsDropped_ButTheLatestIsThrown()
+    {
+        LatestOnly work = new();
+        TaskCompletionSource<string> slow = new();
+        Task first = work.RunAsync(_ => slow.Task, (_, _) => Task.CompletedTask);
+        Task second = work.RunAsync<string>(_ => throw new IOException(), (_, _) => Task.CompletedTask);
+
+        slow.SetException(new IOException());
+
+        await first;
+        await Assert.ThrowsExactlyAsync<IOException>(() => second);
+        Assert.IsFalse(work.IsBusy);
+    }
+
+    [TestMethod]
+    public async Task LatestOnly_Cancel_StopsTheWork()
+    {
+        LatestOnly work = new();
+        Task running = work.RunAsync(
+            async ct =>
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+                return 1;
+            },
+            (_, _) => throw new AssertFailedException("shown after cancelling"));
+        Assert.IsTrue(work.IsBusy);
+
+        work.Cancel();
+
+        await running;
+        Assert.IsFalse(work.IsBusy);
+    }
+}

@@ -63,7 +63,7 @@ internal static class Program
         {
             app = new App();
             SynchronizationContext.SetSynchronizationContext(
-                new ReportingSynchronizationContext(DispatcherQueue.GetForCurrentThread(), e => app.TryReport(e)));
+                new ReportingSynchronizationContext(DispatcherQueue.GetForCurrentThread(), app.TryReport));
         });
     }
 
