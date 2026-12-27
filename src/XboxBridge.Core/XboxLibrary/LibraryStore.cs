@@ -21,12 +21,12 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
 
     private sealed class Progress
     {
-        // The newest bytes known to hold a valid library.
+        // The newest valid library this operation has seen: what to continue from, and what to put back.
         public byte[]? LastGood { get; set; }
 
         public Replacement? Written { get; set; }
 
-        public bool IsBackedUp { get; set; }
+        public byte[]? BackedUp { get; set; }
 
         public bool ShouldReopen { get; set; }
     }
@@ -80,14 +80,15 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            Progress progress = new() { LastGood = ReadBeforeClosing(check) };
+            Progress progress = new();
+            CheckBeforeClosing(check, progress);
             try
             {
                 await ReplaceWithRetryAsync(build, progress, ct).ConfigureAwait(false);
             }
             catch
             {
-                await KeepLastGoodAsync(progress).ConfigureAwait(false);
+                await RepairAsync(progress).ConfigureAwait(false);
                 throw;
             }
             finally
@@ -127,7 +128,7 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
     {
         await CloseAsync(progress, ct).ConfigureAwait(false);
 
-        byte[]? onDisk = LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotWrite);
+        byte[]? onDisk = ReadManifest(progress, LibraryProblem.CannotWrite);
         byte[]? current = onDisk;
         if (LibraryFile.IsDamaged(onDisk) && progress.LastGood is not null)
         {
@@ -139,32 +140,28 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
         Replacement replacement = progress.Written is { } written && ReferenceEquals(current, written.Content)
             ? written
             : build(current);
-        if (!LibraryFile.IsDamaged(current))
-        {
-            progress.LastGood = current;
-        }
 
         ct.ThrowIfCancellationRequested();
-        if (current is not null && !progress.IsBackedUp)
+        if (current is not null && progress.BackedUp is null)
         {
             await BackUpAsync(current).ConfigureAwait(false);
-            progress.IsBackedUp = true;
+            progress.BackedUp = current;
         }
 
         if (!await LibraryFile.WriteAsync(
-            paths.ManifestFile, replacement.Content, () => IsUntouched(onDisk), time, log).ConfigureAwait(false))
+            paths.ManifestFile, replacement.Content, () => IsUntouched(onDisk, progress), time, log).ConfigureAwait(false))
         {
             return false;
         }
 
         progress.Written = replacement;
-        progress.LastGood = replacement.Content;
+        Remember(replacement.Content, progress);
         if (xbox.IsRunning)
         {
             await CloseAsync(progress, CancellationToken.None).ConfigureAwait(false);
         }
 
-        if (!IsSaved(replacement.Entries))
+        if (!IsSaved(replacement.Entries, progress))
         {
             return false;
         }
@@ -186,30 +183,74 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
         }
     }
 
-    private bool IsUntouched(byte[]? expected) =>
-        !xbox.IsRunning
-        && LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotWrite).AsSpan().SequenceEqual(expected);
+    // Reads first, so that even when the app is back we have seen what it saved.
+    private bool IsUntouched(byte[]? expected, Progress progress) =>
+        ReadManifest(progress, LibraryProblem.CannotWrite).AsSpan().SequenceEqual(expected) && !xbox.IsRunning;
 
-    // When we stop without writing, a library damaged by the close must still be restorable.
-    private async Task KeepLastGoodAsync(Progress progress)
+    private byte[]? ReadManifest(Progress progress, LibraryProblem problem)
     {
-        if (progress.IsBackedUp || progress.LastGood is null)
+        byte[]? content = LibraryFile.Read(paths.ManifestFile, problem);
+        Remember(content, progress);
+        return content;
+    }
+
+    private static void Remember(byte[]? content, Progress progress)
+    {
+        if (LibraryFile.IsLibrary(content))
+        {
+            progress.LastGood = content;
+        }
+    }
+
+    // After a failure, do not leave the user with a library that closing the Xbox app damaged.
+    private async Task RepairAsync(Progress progress)
+    {
+        if (progress.LastGood is not { } good)
         {
             return;
         }
 
+        byte[]? onDisk = null;
+        bool isReadable = await TryRepairStepAsync(() =>
+        {
+            onDisk = ReadManifest(progress, LibraryProblem.CannotRead);
+            return Task.CompletedTask;
+        }).ConfigureAwait(false);
+        if (isReadable && !LibraryFile.IsDamaged(onDisk))
+        {
+            return;
+        }
+
+        // Backed up first, in case putting it back fails; either step must run even if the other fails.
+        if (!good.AsSpan().SequenceEqual(progress.BackedUp))
+        {
+            await TryRepairStepAsync(() => BackUpAsync(good)).ConfigureAwait(false);
+        }
+
+        if (isReadable)
+        {
+            await TryRepairStepAsync(async () =>
+            {
+                bool isPutBack = await LibraryFile.WriteAsync(
+                    paths.ManifestFile, good, () => IsUntouched(onDisk, progress), time, log).ConfigureAwait(false);
+                log.LogWarning("The Xbox library was damaged; last good copy put back: {IsPutBack}", isPutBack);
+            }).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<bool> TryRepairStepAsync(Func<Task> step)
+    {
         try
         {
-            if (LibraryFile.IsDamaged(LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotRead)))
-            {
-                log.LogWarning("The Xbox library is damaged; backing up the last good copy");
-                await BackUpAsync(progress.LastGood).ConfigureAwait(false);
-            }
+            await step().ConfigureAwait(false);
+            return true;
         }
-        catch (LibraryException e)
+        catch (Exception e)
         {
-            log.LogWarning("Could not back up the last good library: {Problem}", e.Problem);
-            log.LogDebug(e, "Backing up the last good library failed");
+            // Must not hide the error that brought us here.
+            log.LogWarning("Could not repair the Xbox library: {ErrorType}", e.GetType().Name);
+            log.LogDebug(e, "Repairing the Xbox library failed");
+            return false;
         }
     }
 
@@ -221,30 +262,30 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
         }
     }
 
-    private byte[]? ReadBeforeClosing(Action<byte[]?> check)
+    private void CheckBeforeClosing(Action<byte[]?> check, Progress progress)
     {
         byte[]? current;
         try
         {
-            current = LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotRead);
+            current = ReadManifest(progress, LibraryProblem.CannotRead);
         }
         catch (LibraryException e)
         {
             // The Xbox app itself may hold the file; the read after closing decides.
             log.LogDebug(e, "Could not read the Xbox library before closing the Xbox app");
-            return null;
+            return;
         }
 
         check(current);
-        return LibraryFile.IsDamaged(current) ? null : current;
     }
 
     // The Xbox app may write the same entries back in another order.
-    private bool IsSaved(IReadOnlyList<LibraryEntry> expected)
+    private bool IsSaved(IReadOnlyList<LibraryEntry> expected, Progress progress)
     {
         try
         {
-            return expected.ToHashSet().SetEquals(Read().Entries);
+            byte[]? content = ReadManifest(progress, LibraryProblem.CannotRead);
+            return expected.ToHashSet().SetEquals(LibraryFile.Parse(content).Entries);
         }
         catch (LibraryException e)
         {

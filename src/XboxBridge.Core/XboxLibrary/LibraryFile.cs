@@ -43,6 +43,19 @@ internal static class LibraryFile
         }
     }
 
+    public static bool IsLibrary(byte[]? content)
+    {
+        try
+        {
+            Parse(content);
+            return !IsDamaged(content); // a missing or blank file parses as a new library
+        }
+        catch (LibraryException)
+        {
+            return false;
+        }
+    }
+
     // False when mayReplace said no; the target is then untouched.
     public static async Task<bool> WriteAsync(
         string target, byte[] content, Func<bool> mayReplace, TimeProvider time, ILogger log)
