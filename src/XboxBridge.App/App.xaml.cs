@@ -30,7 +30,7 @@ public partial class App : Application
     // Without a window there is nothing to keep running, so a failed start ends the app.
     public bool TryReport(Exception exception)
     {
-        Log.Error(exception, "Unhandled exception");
+        Log.Error("Unhandled exception: {Error}", LogExtensions.Details(exception));
         _window?.Show(new Notice(NoticeKind.Error, ProblemMessages.Unknown));
         return _window is not null;
     }

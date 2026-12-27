@@ -24,8 +24,7 @@ build_app() {
 publish_app() {
     local folder="$out\\publish"
     rm -rf "$(wslpath "$folder")"
-    dotnet.exe publish "${app[@]}" -c "${1:-Release}" -p:PublishProfile=win-x64 \
-        -p:DebugType=none -p:DebugSymbols=false -o "$folder"
+    dotnet.exe publish "${app[@]}" -c "${1:-Release}" -p:PublishProfile=win-x64 -o "$folder"
     echo "Published to $folder"
 }
 

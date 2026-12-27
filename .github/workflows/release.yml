@@ -46,7 +46,7 @@ jobs:
       - name: Publish
         run: >
           dotnet publish src/XboxBridge.App/XboxBridge.App.csproj -c Release -p:Platform=x64
-          -p:PublishProfile=win-x64 -p:DebugType=none -p:DebugSymbols=false "-p:Version=$env:VERSION" -o publish
+          -p:PublishProfile=win-x64 "-p:Version=$env:VERSION" -o publish
       - name: Install Inno Setup
         run: |
           $tag = "is-" + $env:INNO_VERSION.Replace('.', '_')

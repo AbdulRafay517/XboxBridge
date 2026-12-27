@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
 using Serilog;
 using Serilog.Formatting.Compact;
+using XboxBridge.App.Shared;
 
 namespace XboxBridge.App;
 
@@ -40,10 +41,11 @@ internal static class Program
             .CreateLogger();
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
-            Log.Fatal(e.ExceptionObject as Exception, "XboxBridge stopped unexpectedly");
+            Log.Fatal("XboxBridge stopped unexpectedly: {Error}", LogExtensions.Details((Exception)e.ExceptionObject));
             Log.CloseAndFlush();
         };
-        TaskScheduler.UnobservedTaskException += (_, e) => Log.Error(e.Exception, "Unobserved task exception");
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+            Log.Error("Unobserved task exception: {Error}", LogExtensions.Details(e.Exception));
 
         WinRT.ComWrappersSupport.InitializeComWrappers();
         AppInstance first = AppInstance.FindOrRegisterForKey(instanceKey);

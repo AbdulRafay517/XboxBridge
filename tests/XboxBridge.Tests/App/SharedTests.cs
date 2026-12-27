@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Microsoft.Extensions.Logging;
 using XboxBridge.App.Shared;
 using XboxBridge.Core.Abstractions;
 using XboxBridge.Core.Games;
@@ -152,5 +153,46 @@ public sealed class SharedTests
         await Assert.ThrowsExactlyAsync<IOException>(() => turns.AskAsync<string>(() => throw new IOException()));
 
         Assert.AreEqual("next", await turns.AskAsync(() => Task.FromResult<string?>("next")));
+    }
+
+    [TestMethod]
+    public void LogFailure_SaysWhatFailedAndWhere_ButNeverTheMessages()
+    {
+        const string Secret = @"C:\Users\someone\Games\Portal\portal.exe";
+        LineLogger log = new();
+        try
+        {
+            throw new AggregateException(
+                Secret, new FileNotFoundException(Secret, Secret), new IOException(Secret, new Win32Exception(5, Secret)));
+        }
+        catch (AggregateException e)
+        {
+            log.LogFailure(e, "Scanning");
+        }
+
+        string line = Assert.ContainsSingle(log.Lines);
+        Assert.DoesNotContain("someone", line);
+        Assert.DoesNotContain("portal", line.ToLowerInvariant());
+        Assert.StartsWith("Scanning failed: System.AggregateException (0x80131500)", line);
+        Assert.Contains("System.IO.FileNotFoundException (0x80070002)", line);
+        Assert.Contains("System.IO.IOException", line);
+        Assert.Contains("System.ComponentModel.Win32Exception (0x80004005)", line);
+        Assert.Contains(nameof(LogFailure_SaysWhatFailedAndWhere_ButNeverTheMessages), line);
+    }
+
+    // Every level counts, and so does an exception handed to the log itself.
+    private sealed class LineLogger : ILogger
+    {
+        public List<string> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            Lines.Add(formatter(state, exception) + exception);
     }
 }

@@ -23,8 +23,7 @@ public static class Links
         }
         catch (Exception e)
         {
-            Log.Warning("Opening a link failed: {ErrorType}", e.GetType().Name);
-            Log.Debug(e, "Opening a link failed");
+            Log.Warning("Opening a link failed: {Error}", LogExtensions.Details(e));
             (tellInstead ?? App.Services.GetRequiredService<Notify>())(new Notice(NoticeKind.Error, $"Windows could not open {target}"));
         }
     }
