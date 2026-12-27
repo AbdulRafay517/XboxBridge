@@ -1,0 +1,19 @@
+namespace XboxBridge.Core.XboxLibrary;
+
+public sealed record LibraryEntry(Guid Id, string Title, string ExecutablePath, string Arguments, string ImagePath);
+
+public enum LibraryProblem
+{
+    UnsupportedFormat,
+    AddedGamesDisabled,
+    XboxAppMissing,
+    XboxAppWouldNotClose,
+    ChangesLost,
+    CannotWrite,
+}
+
+public sealed class LibraryException(LibraryProblem problem, Exception? inner = null)
+    : Exception($"Xbox library: {problem}", inner)
+{
+    public LibraryProblem Problem { get; } = problem;
+}
