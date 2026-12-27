@@ -18,7 +18,8 @@ public class SteamGridDbProvider(HttpClient http, Func<string?> apiKey) : IArtPr
     public static long? ParseGameReference(string text)
     {
         string value = text.Trim();
-        if (Uri.TryCreate(value, UriKind.Absolute, out Uri? url))
+        string address = value.Contains('/') && !value.Contains("://", StringComparison.Ordinal) ? "https://" + value : value;
+        if (Uri.TryCreate(address, UriKind.Absolute, out Uri? url))
         {
             bool isGamePage = url.Scheme is "https" or "http"
                 && url.Host is "www.steamgriddb.com" or "steamgriddb.com"
@@ -86,8 +87,8 @@ public class SteamGridDbProvider(HttpClient http, Func<string?> apiKey) : IArtPr
             .Select(image => new CoverOption(
                 image!.Url!,
                 IsHttps(image.Thumb) ? image.Thumb! : image.Url!,
-                image.Width,
-                image.Height))
+                image.Width ?? 0,
+                image.Height ?? 0))
             .ToArray();
     }
 
@@ -122,5 +123,5 @@ public class SteamGridDbProvider(HttpClient http, Func<string?> apiKey) : IArtPr
 
     private sealed record Game(long Id, string? Name, long? ReleaseDate);
 
-    private sealed record Image(Uri? Url, Uri? Thumb, int Width, int Height);
+    private sealed record Image(Uri? Url, Uri? Thumb, int? Width, int? Height);
 }

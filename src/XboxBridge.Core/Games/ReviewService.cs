@@ -1,0 +1,135 @@
+using Microsoft.Extensions.Logging;
+using XboxBridge.Core.Abstractions;
+using XboxBridge.Core.Artwork.SteamGridDb;
+using XboxBridge.Core.Matching;
+using XboxBridge.Core.Storage;
+using XboxBridge.Core.XboxLibrary;
+
+namespace XboxBridge.Core.Games;
+
+public enum ReviewStatus
+{
+    Ready,
+    CheckMatch,
+    NoCover,
+    AlreadyAdded,
+}
+
+public sealed record ReviewItem(
+    GameDraft Draft, ReviewStatus Status, MatchResult Match, ScannedGame Source, bool IsApiKeyRejected = false);
+
+public sealed class ReviewService(
+    IEnumerable<IArtProvider> providers, SteamGridDbProvider steamGridDb, StateStore state, ILogger<ReviewService> log)
+{
+    private static readonly MatchResult NoMatch = new(null, false, []);
+
+    private sealed record Found(MatchResult Match, IReadOnlyList<CoverOption> Covers);
+
+    private sealed class Outcome
+    {
+        public bool IsApiKeyRejected { get; set; }
+    }
+
+    public async Task<ReviewItem> ReviewAsync(
+        ScannedGame game, IReadOnlyList<LibraryEntry> existing, CancellationToken ct)
+    {
+        IReadOnlyDictionary<string, long> links = state.Current.Links;
+
+        // A link also records which executable the user settled on.
+        string executable = game.Executables
+            .Select(candidate => candidate.Path)
+            .FirstOrDefault(path => links.ContainsKey(GameKey.For(path, game.Arguments)), game.Executables[0].Path);
+        string key = GameKey.For(executable, game.Arguments);
+        SearchTerm term = TermFor(game);
+        long? link = links.TryGetValue(key, out long linked) ? linked : null;
+
+        Outcome outcome = new();
+        Found found = link is { } id
+            ? await FindLinkedAsync(id, term, outcome, ct).ConfigureAwait(false)
+            : await SearchAsync(term, outcome, ct).ConfigureAwait(false);
+
+        GameMatch? best = found.Match.Best;
+        GameDraft draft = new(
+            best is not null && found.Match.IsConfident ? best.Name : term.Text,
+            executable,
+            game.Arguments,
+            best is { Source: ArtSource.SteamGridDb } ? best.Id : null,
+            found.Covers.Count > 0 ? new CoverChoice.Remote(found.Covers[0].Url) : new CoverChoice.ExecutableIcon());
+
+        bool isAdded = existing.Any(entry => GameKey.For(entry.ExecutablePath, entry.Arguments) == key);
+        return new ReviewItem(
+            draft, StatusOf(isAdded, game.IsAmbiguous, found), found.Match, game, outcome.IsApiKeyRejected);
+    }
+
+    // With no match at all there is nothing to check, only a cover to choose.
+    private static ReviewStatus StatusOf(bool isAdded, bool isAmbiguous, Found found) =>
+        isAdded ? ReviewStatus.AlreadyAdded
+        : isAmbiguous || (found.Match.Best is not null && !found.Match.IsConfident) ? ReviewStatus.CheckMatch
+        : found.Covers.Count == 0 ? ReviewStatus.NoCover
+        : ReviewStatus.Ready;
+
+    // The year and edition come from the folder: product names rarely mention them.
+    private static SearchTerm TermFor(ScannedGame game)
+    {
+        SearchTerm product = TitleCleaner.Clean(game.SuggestedName);
+        string folder = Path.GetFileName(Path.TrimEndingDirectorySeparator(game.Folder));
+        if (folder.Length == 0)
+        {
+            return product;
+        }
+
+        SearchTerm term = TitleCleaner.Clean(folder);
+        return TitleCleaner.Normalise(product.Text) == TitleCleaner.Normalise(term.Text)
+            ? term with { Text = product.Text }
+            : term;
+    }
+
+    // The user chose this game, so when the site is down the link stays and nothing else is searched.
+    private async Task<Found> FindLinkedAsync(long id, SearchTerm term, Outcome outcome, CancellationToken ct)
+    {
+        GameMatch? game = await TryAsync(steamGridDb, () => steamGridDb.GetGameAsync(id, ct), outcome, ct)
+            .ConfigureAwait(false);
+        IReadOnlyList<CoverOption>? covers = game is null
+            ? null
+            : await TryAsync(steamGridDb, () => steamGridDb.CoversAsync(id, ct), outcome, ct).ConfigureAwait(false);
+        game ??= new GameMatch(ArtSource.SteamGridDb, id, term.Text, null);
+        return new Found(new MatchResult(game, true, [game]), covers ?? []);
+    }
+
+    private async Task<Found> SearchAsync(SearchTerm term, Outcome outcome, CancellationToken ct)
+    {
+        foreach (IArtProvider provider in providers)
+        {
+            IReadOnlyList<GameMatch>? results =
+                await TryAsync(provider, () => provider.SearchAsync(term.Text, ct), outcome, ct).ConfigureAwait(false);
+            if (results is not { Count: > 0 })
+            {
+                continue;
+            }
+
+            MatchResult match = GameMatcher.Decide(term, results);
+            IReadOnlyList<CoverOption>? covers =
+                await TryAsync(provider, () => provider.CoversAsync(match.Best!.Id, ct), outcome, ct).ConfigureAwait(false);
+            return new Found(match, covers ?? []);
+        }
+
+        return new Found(NoMatch, []);
+    }
+
+    private async Task<T?> TryAsync<T>(
+        IArtProvider provider, Func<Task<T>> ask, Outcome outcome, CancellationToken ct)
+        where T : class?
+    {
+        try
+        {
+            return await ask().ConfigureAwait(false);
+        }
+        catch (Exception e) when (ExpectedFailure.Is(e, ct))
+        {
+            outcome.IsApiKeyRejected |= e is InvalidApiKeyException;
+            log.LogWarning("{Source} did not answer: {ErrorType}", provider.Source, e.GetType().Name);
+            log.LogDebug(e, "Asking {Source} failed", provider.Source);
+            return null;
+        }
+    }
+}

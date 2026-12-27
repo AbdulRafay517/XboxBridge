@@ -90,6 +90,17 @@ public sealed class SteamGridDbProviderTests
     }
 
     [TestMethod]
+    public async Task Art_WithoutSizes_IsKept()
+    {
+        (SteamGridDbProvider provider, _) = Create(_ => FakeHttp.Json(
+            """{"success":true,"data":[{"url":"https://example.com/a.png","width":null,"height":null}]}"""));
+
+        CoverOption cover = (await provider.WideArtAsync(5, CancellationToken.None)).Single();
+
+        Assert.AreEqual((0, 0), (cover.Width, cover.Height));
+    }
+
+    [TestMethod]
     public async Task WideArtAndLogos_UseTheirOwnPathsAndTheSameFilters()
     {
         (SteamGridDbProvider provider, FakeHttp http) = Create(_ => FakeHttp.Json(OneImage));
@@ -185,7 +196,11 @@ public sealed class SteamGridDbProviderTests
     [DataRow(" 1234 ", 1234L)]
     [DataRow("https://www.steamgriddb.com/game/1234", 1234L)]
     [DataRow("https://www.steamgriddb.com/game/1234/grids?x=1", 1234L)]
+    [DataRow("www.steamgriddb.com/game/1234", 1234L)]
+    [DataRow("steamgriddb.com/game/1234/grids", 1234L)]
     [DataRow("https://example.com/game/1234", null)]
+    [DataRow("https://steamgriddb.com.evil.com/game/1234", null)]
+    [DataRow("steamgriddb.com.evil.com/game/1234", null)]
     [DataRow("https://www.steamgriddb.com/grid/1234", null)]
     [DataRow("abc", null)]
     [DataRow("-5", null)]

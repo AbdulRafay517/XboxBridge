@@ -74,6 +74,40 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
             ct).ConfigureAwait(false);
     }
 
+    // Every entry in the library and in the kept backups, or null when any of them cannot be read.
+    public async Task<IReadOnlyList<LibraryEntry>?> FindKeptEntriesAsync()
+    {
+        // Waits its turn: a restore in progress may already have pruned the backup it is putting back.
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            byte[]? current = LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotRead);
+            IReadOnlyList<LibraryBackup> backups = Backups();
+            bool isLost = current is null ? backups.Count > 0 : LibraryFile.IsDamaged(current);
+            return isLost
+                ? null
+                : [.. LibraryFile.Parse(current).Entries, .. backups.SelectMany(backup => ReadBackup(backup).Entries)];
+        }
+        catch (LibraryException e)
+        {
+            log.LogWarning("Could not read the Xbox library and its backups: {Problem}", e.Problem);
+            log.LogDebug(e, "Reading the Xbox library and its backups failed");
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public void RequireXboxApp()
+    {
+        if (!xbox.IsInstalled)
+        {
+            throw new LibraryException(LibraryProblem.XboxAppMissing);
+        }
+    }
+
     private async Task ReplaceAsync(Action<byte[]?> check, Func<byte[]?, Replacement> build, CancellationToken ct)
     {
         RequireXboxApp();
@@ -251,14 +285,6 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
             log.LogWarning("Could not repair the Xbox library: {ErrorType}", e.GetType().Name);
             log.LogDebug(e, "Repairing the Xbox library failed");
             return false;
-        }
-    }
-
-    private void RequireXboxApp()
-    {
-        if (!xbox.IsInstalled)
-        {
-            throw new LibraryException(LibraryProblem.XboxAppMissing);
         }
     }
 
