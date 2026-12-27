@@ -8,10 +8,11 @@ namespace XboxBridge.App.Features.GameForm;
 
 public sealed record Found(IReadOnlyList<GameMatch> Matches, string Note);
 
-// Null covers could not be loaded; none at all is an empty list.
-public sealed record Art(IReadOnlyList<CoverOption>? Covers, IReadOnlyList<CoverOption> Wide, Uri? Logo, string? Problem)
+// Null covers or wide art could not be loaded; none at all is an empty list.
+public sealed record Art(
+    IReadOnlyList<CoverOption>? Covers, IReadOnlyList<CoverOption>? Wide, Uri? Logo, string? Problem, string? WideProblem)
 {
-    public static Art None { get; } = new([], [], null, null);
+    public static Art None { get; } = new([], [], null, null, null);
 }
 
 // Asks the artwork sites for one form, and turns their failures into messages.
@@ -96,7 +97,7 @@ public sealed class ArtFinder(
         }
 
         (IReadOnlyList<CoverOption>? covers, string? coverProblem) = await coverLoad;
-        return new Art(covers, wide ?? [], logos is [var logo, ..] ? logo.Url : null, coverProblem ?? wideProblem);
+        return new Art(covers, wide, logos is [var logo, ..] ? logo.Url : null, coverProblem, wideProblem);
     }
 
     // A site that lets us down gives a message instead of a value.

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="XboxBridge.App.Features.GameForm.PicturePart"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:XboxBridge.App.Features.GameForm"
+    xmlns:shared="using:XboxBridge.App.Shared"
+    IsTabStop="False">
+
+    <StackPanel Spacing="4">
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                VerticalAlignment="Center"
+                AutomationProperties.HeadingLevel="Level2"
+                Style="{StaticResource BodyStrongTextBlockStyle}"
+                Text="{x:Bind Header}" />
+            <Button
+                Grid.Column="1"
+                AccessKey="{x:Bind OwnImageKey}"
+                AutomationProperties.Name="{x:Bind OwnImageName}"
+                Click="OwnImage_Click"
+                Content="Use my own image" />
+        </Grid>
+        <!-- Keeps its height, so the form does not jump each time something loads. -->
+        <Grid Height="4">
+            <ProgressBar
+                AutomationProperties.Name="Loading pictures"
+                IsIndeterminate="True"
+                Visibility="{x:Bind Picker.IsLoading, Mode=OneWay}" />
+        </Grid>
+        <TextBlock
+            AutomationProperties.LiveSetting="Polite"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            Text="{x:Bind Picker.Note, Mode=OneWay}"
+            Visibility="{x:Bind local:GameFormDialog.VisibleIfText(Picker.Note), Mode=OneWay}" />
+        <GridView
+            x:Name="TileGrid"
+            MaxHeight="150"
+            AutomationProperties.Name="{x:Bind Header}"
+            ItemsSource="{x:Bind Picker.Tiles, Mode=OneWay}"
+            SelectedItem="{x:Bind Picker.SelectedTile, Mode=OneWay}"
+            SelectionChanged="TileGrid_SelectionChanged">
+            <GridView.ItemTemplate>
+                <DataTemplate x:DataType="local:PictureTile">
+                    <Grid
+                        Width="{x:Bind Width}"
+                        Height="90"
+                        ToolTipService.ToolTip="{x:Bind Name}">
+                        <shared:CoverImage
+                            Width="{x:Bind Width}"
+                            Height="90"
+                            Request="{x:Bind Image}"
+                            Stretch="{x:Bind local:GameFormDialog.TileStretch(ShowsCentre)}"
+                            Visibility="{x:Bind local:GameFormDialog.VisibleUnless(IsText)}" />
+                        <Border
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            CornerRadius="{StaticResource ControlCornerRadius}"
+                            Visibility="{x:Bind IsText}">
+                            <TextBlock
+                                Margin="8"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Text="{x:Bind Name}"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+                        </Border>
+                    </Grid>
+                </DataTemplate>
+            </GridView.ItemTemplate>
+        </GridView>
+    </StackPanel>
+</UserControl>

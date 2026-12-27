@@ -13,16 +13,28 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <AutoSuggestBox
-            Width="360"
-            Margin="0,0,0,12"
-            HorizontalAlignment="Left"
-            AccessKey="F"
-            AutomationProperties.Name="Filter by title"
-            PlaceholderText="Filter by title"
-            QueryIcon="Find"
-            Text="{x:Bind ViewModel.Filter, Mode=TwoWay}"
-            Visibility="{x:Bind ViewModel.HasFilter, Mode=OneWay}" />
+        <Grid Margin="0,0,0,12" ColumnSpacing="12" Visibility="{x:Bind ViewModel.HasOurs, Mode=OneWay}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <AutoSuggestBox
+                MaxWidth="360"
+                HorizontalAlignment="Stretch"
+                AccessKey="F"
+                AutomationProperties.Name="Filter by title"
+                PlaceholderText="Filter by title"
+                QueryIcon="Find"
+                Text="{x:Bind ViewModel.Filter, Mode=TwoWay}"
+                Visibility="{x:Bind ViewModel.HasFilter, Mode=OneWay}" />
+            <Button
+                Grid.Column="1"
+                AccessKey="U"
+                Click="UpdatePictures_Click"
+                Content="Update pictures"
+                IsEnabled="{x:Bind ViewModel.CanUpdatePictures, Mode=OneWay}"
+                ToolTipService.ToolTip="Make the pictures of your added games again" />
+        </Grid>
 
         <StackPanel
             Grid.Row="1"
@@ -30,7 +42,24 @@
             Spacing="8"
             Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay}">
             <TextBlock AutomationProperties.LiveSetting="Polite" Text="{x:Bind ViewModel.ProgressText, Mode=OneWay}" />
-            <ProgressBar AutomationProperties.Name="Progress" IsIndeterminate="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ProgressBar
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="Progress"
+                    IsIndeterminate="{x:Bind ViewModel.Pictures.IsProgressUnknown, Mode=OneWay}"
+                    Maximum="{x:Bind ViewModel.Pictures.Maximum, Mode=OneWay}"
+                    Value="{x:Bind ViewModel.Pictures.Done, Mode=OneWay}" />
+                <Button
+                    Grid.Column="1"
+                    AccessKey="C"
+                    Click="{x:Bind ViewModel.Pictures.Cancel}"
+                    Content="Cancel"
+                    Visibility="{x:Bind ViewModel.Pictures.CanCancel, Mode=OneWay}" />
+            </Grid>
         </StackPanel>
 
         <ListView
@@ -46,6 +75,19 @@
                 <StackPanel Padding="4,0,4,12" Spacing="4">
                     <Grid x:Name="MessageGrid" />
                     <shared:XboxAppMissingBar />
+                    <InfoBar
+                        x:Name="PictureHint"
+                        CloseButtonClick="PictureHint_CloseButtonClick"
+                        IsOpen="{x:Bind ViewModel.HasPictureHint, Mode=OneWay}"
+                        Message="Home can show wide art for your games, while the Library keeps their covers. Update their pictures to see it."
+                        Severity="Informational">
+                        <InfoBar.ActionButton>
+                            <Button
+                                AutomationProperties.Name="Update pictures now"
+                                Click="UpdatePictures_Click"
+                                Content="Update pictures" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
                     <InfoBar
                         IsClosable="False"
                         IsOpen="{x:Bind ViewModel.IsStateReadOnly, Mode=OneWay}"

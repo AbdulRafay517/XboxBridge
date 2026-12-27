@@ -7,9 +7,17 @@ using static XboxBridge.Core.Games.LibraryChanges;
 namespace XboxBridge.Core.Games;
 
 public sealed class GameLibraryService(
-    LibraryStore library, StateStore state, CoverStore covers, TimeProvider time, ILogger<GameLibraryService> log)
+    LibraryStore library,
+    StateStore state,
+    CoverStore covers,
+    CoverMaker maker,
+    PictureUpdater updater,
+    TimeProvider time,
+    ILogger<GameLibraryService> log)
 {
     private readonly SemaphoreSlim _gate = new(1);
+
+    public bool UsesTwoPictures => state.Current.UsesTwoPictures;
 
     public IReadOnlyList<ListedGame> List()
     {
@@ -21,7 +29,8 @@ public sealed class GameLibraryService(
                 entry,
                 owned.ContainsKey(entry.Id),
                 !File.Exists(entry.ExecutablePath),
-                owned.GetValueOrDefault(entry.Id)?.SteamGridDbId))
+                owned.GetValueOrDefault(entry.Id)?.SteamGridDbId,
+                HomeOf(owned.GetValueOrDefault(entry.Id)?.Cover)))
             .ToArray();
     }
 
@@ -36,9 +45,9 @@ public sealed class GameLibraryService(
         foreach (GameDraft draft in drafts)
         {
             Validate(draft);
-            if (draft.Cover is CoverChoice.KeepCurrent)
+            if (draft.Cover is CoverChoice.KeepCurrent || draft.Home is HomeChoice.KeepCurrent)
             {
-                throw new ArgumentException("A new game has no current cover to keep.", nameof(drafts));
+                throw new ArgumentException("A new game has no current picture to keep.", nameof(drafts));
             }
         }
 
@@ -57,6 +66,26 @@ public sealed class GameLibraryService(
     }
 
     public Task RemoveAsync(Guid id, CancellationToken ct) => RunAsync(() => RemoveOursAsync(id, ct), ct);
+
+    // Cancelling works until the library is written. A game whose picture cannot be made keeps its old one.
+    public async Task<UpdateResult> UpdatePicturesAsync(IProgress<AddProgress>? progress, CancellationToken ct)
+    {
+        UpdateResult result = new(0, [], false);
+        await RunAsync(
+            async () =>
+            {
+                try
+                {
+                    result = await updater.UpdateAsync(progress, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await CleanUpAsync([]).ConfigureAwait(false);
+                }
+            },
+            ct).ConfigureAwait(false);
+        return result;
+    }
 
     private async Task<AddResult> AddNewAsync(
         GameDraft[] drafts, IProgress<AddProgress>? progress, bool mayStartNew, CancellationToken ct)
@@ -84,7 +113,7 @@ public sealed class GameLibraryService(
         try
         {
             IReadOnlyList<SavedCover> images =
-                await covers.SaveAllAsync(accepted, ids, progress, ct).ConfigureAwait(false);
+                await maker.SaveAllAsync(accepted, ids, progress, ct).ConfigureAwait(false);
             LibraryEntry[] games = accepted
                 .Select((draft, index) => EntryFor(ids[index], draft, images[index].File))
                 .ToArray();
@@ -148,14 +177,7 @@ public sealed class GameLibraryService(
     {
         RequireOurs(id);
         library.RequireXboxApp();
-        if (ReadEntries() is { } entries)
-        {
-            FindEditable(entries, id, draft);
-        }
-
-        byte[]? cover = draft.Cover is CoverChoice.KeepCurrent
-            ? null
-            : await covers.ComposeAsync(draft.Cover, draft.ExecutablePath, ct).ConfigureAwait(false);
+        byte[]? cover = await PictureForAsync(id, draft, ct).ConfigureAwait(false);
         try
         {
             string oldKey = KeyOf(draft);
@@ -192,6 +214,24 @@ public sealed class GameLibraryService(
         {
             await CleanUpAsync([]).ConfigureAwait(false);
         }
+    }
+
+    // Null when the game keeps the file it has.
+    private async Task<byte[]?> PictureForAsync(Guid id, GameDraft draft, CancellationToken ct)
+    {
+        string? currentFile = ReadEntries() is { } entries ? FindEditable(entries, id, draft).ImagePath : null;
+        if (currentFile is null && draft.Cover is CoverChoice.KeepCurrent && draft.Home is HomeChoice.KeepCurrent)
+        {
+            return null;
+        }
+
+        if (currentFile is null && (draft.Cover is CoverChoice.KeepCurrent || draft.Home is HomeChoice.KeepCurrent))
+        {
+            throw new LibraryException(LibraryProblem.CannotRead); // what to keep is not known
+        }
+
+        HomeChoice? savedHome = HomeOf(state.Current.Owned.First(game => game.Id == id).Cover);
+        return await maker.EditAsync(draft, savedHome, currentFile ?? "", ct).ConfigureAwait(false);
     }
 
     private bool IsEditSaved(Guid id, GameDraft draft, string? image)

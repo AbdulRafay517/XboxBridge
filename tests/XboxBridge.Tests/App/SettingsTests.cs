@@ -218,6 +218,43 @@ public sealed class SettingsTests
     }
 
     [TestMethod]
+    public async Task TwoPictures_IsOnAtFirst_IsRemembered_AndOffersToUpdate()
+    {
+        await _view.LoadAsync();
+        Assert.IsTrue(_view.UsesTwoPictures);
+
+        await _view.UseTwoPicturesAsync(false);
+        Assert.IsNull(_app.LastNotice); // no games yet, so nothing to update
+        Assert.IsFalse(_app.State.Current.IsPictureHintDone);
+
+        await _app.AddOursAsync("Portal");
+        await _view.UseTwoPicturesAsync(true);
+        Assert.AreEqual(NoticeAction.UpdatePictures, _app.LastNotice?.Action);
+        Assert.IsTrue(_app.State.Current.IsPictureHintDone); // it would say the same again
+
+        await _view.UseTwoPicturesAsync(false);
+        SettingsViewModel later = new(
+            _app.Library, new StateStore(_app.StateFolder), _app.XboxApp, _app.Work, _app.Time, _app.Tell, NullLogger<SettingsViewModel>.Instance);
+        await later.LoadAsync();
+        Assert.IsFalse(later.UsesTwoPictures);
+    }
+
+    [TestMethod]
+    public async Task TwoPictures_CannotBeSaved_GoesBack()
+    {
+        await _view.LoadAsync();
+        Directory.CreateDirectory(Path.Combine(_app.StateFolder, "state.json", "blocks the file"));
+        List<string?> changed = [];
+        _view.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        await _view.UseTwoPicturesAsync(false);
+
+        Assert.IsTrue(_view.UsesTwoPictures);
+        Assert.Contains(nameof(SettingsViewModel.UsesTwoPictures), changed);
+        Assert.AreEqual(NoticeKind.Error, _app.LastNotice?.Kind);
+    }
+
+    [TestMethod]
     public async Task Restart_ReportsHowItWent()
     {
         await _app.XboxApp.RestartAsync();

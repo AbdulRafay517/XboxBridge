@@ -38,12 +38,7 @@ public sealed class GameLibraryServiceTests
     [TestCleanup]
     public void DeleteTree() => Directory.Delete(_root, true);
 
-    private GameLibraryService CreateService(StateStore state) => new(
-        _library,
-        state,
-        new CoverStore(_paths, _downloads, NullLogger<CoverStore>.Instance),
-        TimeProvider.System,
-        NullLogger<GameLibraryService>.Instance);
+    private GameLibraryService CreateService(StateStore state) => TestGames.Service(_paths, _library, state, _downloads);
 
     private static Uri Url(string name) => new($"https://example.com/{name}.png");
 
@@ -158,18 +153,18 @@ public sealed class GameLibraryServiceTests
     }
 
     [TestMethod]
-    public async Task Add_WideArt_SurvivesABadLogo()
+    public async Task Add_HomePicture_SurvivesABadLogo()
     {
         _downloads.Failures[Url("logo")] = new HttpRequestException("gone");
         _downloads.Images[Url("text")] = "text"u8.ToArray();
 
         AddResult result = await Add(
-            Draft("Portal", new CoverChoice.WideArt(Url("art"), Url("logo"))),
-            Draft("Doom", new CoverChoice.WideArt(Url("art"), Url("text"))));
+            Draft("Portal") with { Home = new HomeChoice.Remote(Url("art"), Url("logo")) },
+            Draft("Doom") with { Home = new HomeChoice.Remote(Url("art"), Url("text")) });
 
         Assert.IsEmpty(result.UsedIconInstead);
-        using Bitmap cover = new(Entry("Portal").ImagePath);
-        Assert.AreEqual(Color.Red.ToArgb(), cover.GetPixel(960, 540).ToArgb());
+        Assert.IsTrue(CoverStore.HasTwoPictures(Entry("Portal").ImagePath));
+        Assert.IsTrue(CoverStore.HasTwoPictures(Entry("Doom").ImagePath));
     }
 
     [TestMethod]
@@ -753,19 +748,21 @@ public sealed class GameLibraryServiceTests
         Assert.IsTrue(File.Exists(game.Entry.ImagePath));
     }
 
-    public static IEnumerable<object[]> Covers =>
+    public static IEnumerable<object?[]> Pictures =>
     [
-        [new CoverChoice.Remote(Url("Chosen"))],
-        [new CoverChoice.WideArt(Url("art"), Url("logo"))],
-        [new CoverChoice.WideArt(Url("art"), null)],
-        [new CoverChoice.ExecutableIcon()],
+        [new CoverChoice.Remote(Url("Chosen")), null],
+        [new CoverChoice.Remote(Url("Chosen")), new HomeChoice.Remote(Url("art"), Url("logo"))],
+        [new CoverChoice.ExecutableIcon(), new HomeChoice.Remote(Url("art"), null)],
+        [new CoverChoice.LocalFile(@"D:\none.png"), new HomeChoice.LocalFile(@"D:\none-wide.png")],
+        [new CoverChoice.ExecutableIcon(), new HomeChoice.None()],
+        [new CoverChoice.ExecutableIcon(), null],
     ];
 
     [TestMethod]
-    [DynamicData(nameof(Covers))]
-    public async Task Rescan_AfterRemoving_KeepsTheDetails_AndSaysSo(CoverChoice cover)
+    [DynamicData(nameof(Pictures))]
+    public async Task Rescan_AfterRemoving_KeepsTheDetails_AndSaysSo(CoverChoice cover, HomeChoice? home)
     {
-        GameDraft draft = Draft("Portal", cover, 7) with { Title = "My Portal", Arguments = "-fast" };
+        GameDraft draft = Draft("Portal", cover, 7) with { Title = "My Portal", Arguments = "-fast", Home = home };
         await Add(draft);
         await Remove(Entry("My Portal").Id);
 

@@ -17,12 +17,7 @@ internal sealed class AppFixture : IDisposable
             Path.Combine(Root, "Library", "Custom.manifest"), Path.Combine(Root, "Images"), Path.Combine(Root, "Backups"));
         Library = new LibraryStore(Paths, Xbox, Time, NullLogger<LibraryStore>.Instance);
         State = new StateStore(StateFolder);
-        Games = new GameLibraryService(
-            Library,
-            State,
-            new CoverStore(Paths, Downloads, NullLogger<CoverStore>.Instance),
-            Time,
-            NullLogger<GameLibraryService>.Instance);
+        Games = TestGames.Service(Paths, Library, State, Downloads, Time);
         Folders = new FolderList(State, Tell, NullLogger<FolderList>.Instance);
         XboxApp = new XboxAppState(Xbox, Library, Work, Tell, NullLogger<XboxAppState>.Instance);
     }

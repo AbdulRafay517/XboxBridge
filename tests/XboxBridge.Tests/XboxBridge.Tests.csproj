@@ -34,6 +34,9 @@
     <Compile Include="..\..\src\XboxBridge.App\Features\AddGames\AddGamesViewModel.cs" Link="App\AddGamesViewModel.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Features\GameForm\ArtFinder.cs" Link="App\ArtFinder.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Features\GameForm\CoverPicker.cs" Link="App\CoverPicker.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\GameForm\HomePicker.cs" Link="App\HomePicker.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\GameForm\PicturePicker.cs" Link="App\PicturePicker.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\MyGames\PictureUpdate.cs" Link="App\PictureUpdate.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Features\GameForm\GameChoices.cs" Link="App\GameChoices.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Features\GameForm\GameFormViewModel.cs" Link="App\GameFormViewModel.cs" />
   </ItemGroup>

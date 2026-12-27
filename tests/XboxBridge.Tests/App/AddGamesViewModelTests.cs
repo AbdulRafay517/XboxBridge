@@ -44,12 +44,7 @@ public sealed class AddGamesViewModelTests
         _view = new AddGamesViewModel(
             [_source],
             new ReviewService([_art, _steam], links, _state, NullLogger<ReviewService>.Instance),
-            new GameLibraryService(
-                _library,
-                _state,
-                new CoverStore(_paths, _downloads, NullLogger<CoverStore>.Instance),
-                TimeProvider.System,
-                NullLogger<GameLibraryService>.Instance),
+            TestGames.Service(_paths, _library, _state, _downloads),
             _library,
             _folders,
             _xboxApp,
@@ -244,7 +239,7 @@ public sealed class AddGamesViewModelTests
 
         Assert.AreEqual(
             new Notice(
-                NoticeKind.Warning, "SteamGridDB did not answer, so some covers or matches may be missing. Scan again later."),
+                NoticeKind.Warning, "SteamGridDB did not answer, so some pictures or matches may be missing. Scan again later."),
             Assert.ContainsSingle(_notices.OfType<Notice>()));
 
         _art.Failure = null;
@@ -624,8 +619,10 @@ public sealed class AddGamesViewModelTests
         public Task<IReadOnlyList<CoverOption>> CoversAsync(long gameId, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<CoverOption>>(gameId == 1 ? [] : [new CoverOption(CoverUrl, CoverUrl, 512, 512)]);
 
-        public Task<IReadOnlyList<CoverOption>> WideArtAsync(long gameId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<CoverOption>> WideArtAsync(long gameId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<CoverOption>>([]);
 
-        public Task<IReadOnlyList<CoverOption>> LogosAsync(long gameId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<CoverOption>> LogosAsync(long gameId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<CoverOption>>([]);
     }
 }

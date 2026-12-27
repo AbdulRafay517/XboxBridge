@@ -151,7 +151,10 @@ public sealed class ReviewServiceTests
 
         Assert.AreEqual(ReviewStatus.Ready, item.Status);
         Assert.AreEqual(
-            new GameDraft("My Choice", Exe, "", 1234, new CoverChoice.Remote(new Uri("https://example.com/linked.png"))),
+            new GameDraft("My Choice", Exe, "", 1234, new CoverChoice.Remote(new Uri("https://example.com/linked.png")))
+            {
+                Home = new HomeChoice.Remote(new Uri("https://example.com/linked.png"), new Uri("https://example.com/linked.png")),
+            },
             item.Draft);
         Assert.IsEmpty(_grid.Searches);
         Assert.IsEmpty(_steam.Searches);
@@ -304,6 +307,69 @@ public sealed class ReviewServiceTests
 
         Assert.AreEqual(Portal, item.Match.Best);
         Assert.AreEqual(ReviewStatus.NoCover, item.Status);
+    }
+
+    [TestMethod]
+    [DataRow(false, ReviewStatus.Ready)]
+    [DataRow(true, ReviewStatus.CheckMatch)]
+    public async Task WideArt_ComesWithTheFirstLogo_ForOneRequestEach(bool isAmbiguous, ReviewStatus status)
+    {
+        _grid.Wide = [Option("https://example.com/wide.png"), Option("https://example.com/wide2.png")];
+        _grid.Logos = [Option("https://example.com/logo.png")];
+
+        ReviewItem item = await Review(Game(isAmbiguous: isAmbiguous));
+
+        Assert.AreEqual(status, item.Status);
+        Assert.AreEqual(new CoverChoice.Remote(Cover.Url), item.Draft.Cover);
+        Assert.AreEqual(new HomeChoice.Remote(_grid.Wide[0].Url, _grid.Logos[0].Url), item.Draft.Home);
+        Assert.AreEqual((1, 1), (_grid.WideRequests, _grid.LogoRequests));
+    }
+
+    [TestMethod]
+    public async Task WithoutWideArt_NoLogoIsLookedUp()
+    {
+        ReviewItem item = await Review(Game());
+
+        Assert.AreEqual(ReviewStatus.Ready, item.Status);
+        Assert.IsNull(item.Draft.Home);
+        Assert.AreEqual((1, 0), (_grid.WideRequests, _grid.LogoRequests));
+    }
+
+    [TestMethod]
+    public async Task WithoutACover_NoWideArtIsLookedUp()
+    {
+        _grid.Covers = [];
+
+        Assert.AreEqual(ReviewStatus.NoCover, (await Review(Game())).Status);
+
+        Assert.AreEqual(0, _grid.WideRequests);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(Outages))]
+    public async Task WideArtFails_ChangesNothingElse_AndIsSoonNotAskedForAgain(Exception outage)
+    {
+        _grid.WideFailure = outage;
+        for (int game = 0; game < 6; game++)
+        {
+            ReviewItem item = await Review(Game());
+
+            Assert.AreEqual(ReviewStatus.Ready, item.Status);
+            Assert.AreEqual(new CoverChoice.Remote(Cover.Url), item.Draft.Cover);
+            Assert.IsNull(item.Draft.Home);
+        }
+
+        Assert.AreEqual(3, _grid.WideRequests);
+        Assert.HasCount(6, _grid.Searches);
+    }
+
+    [TestMethod]
+    public async Task LogoFails_KeepsTheWideArt()
+    {
+        _grid.Wide = [Option("https://example.com/wide.png")];
+        _grid.LogosFailure = new HttpRequestException("down");
+
+        Assert.AreEqual(new HomeChoice.Remote(_grid.Wide[0].Url, null), (await Review(Game())).Draft.Home);
     }
 
     [TestMethod]

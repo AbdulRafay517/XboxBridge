@@ -197,7 +197,7 @@ public sealed partial class AddGamesViewModel : ObservableObject
         else if (sites.Unanswered is { Count: > 0 } silent)
         {
             problems.Add($"{string.Join(" and ", silent.Select(ArtFinder.NameOf))} did not answer, "
-                + "so some covers or matches may be missing. Scan again later.");
+                + "so some pictures or matches may be missing. Scan again later.");
         }
 
         NoticeKind kind = failure is not null ? NoticeKind.Error

@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Windows.Graphics;
 using XboxBridge.App.Features.AddGames;
 using XboxBridge.App.Features.FirstRun;
+using XboxBridge.App.Features.MyGames;
 using XboxBridge.App.Features.Settings;
 using XboxBridge.App.Shared;
 
@@ -149,6 +150,14 @@ public sealed partial class MainWindow : Window
                 Button restart = new() { Content = "Restart Xbox app" };
                 restart.Click += RestartXboxApp_Click;
                 return restart;
+            case NoticeAction.UpdatePictures:
+                Button update = new() { Content = "Update pictures" };
+                update.Click += (_, _) =>
+                {
+                    CloseMessage();
+                    OpenPictureUpdate();
+                };
+                return update;
             default:
                 return null;
         }
@@ -164,6 +173,15 @@ public sealed partial class MainWindow : Window
 
         button.IsEnabled = false;
         await _xboxApp.RestartAsync();
+    }
+
+    private async void OpenPictureUpdate()
+    {
+        Navigation.SelectedItem = NavigationPages.All.Single(page => page.Page == typeof(MyGamesPage));
+        if (PageFrame.Content is MyGamesPage games)
+        {
+            await games.UpdatePicturesAsync(Content.XamlRoot);
+        }
     }
 
     private void MessageBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)

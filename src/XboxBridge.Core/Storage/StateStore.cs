@@ -5,8 +5,16 @@ using Microsoft.Extensions.Logging;
 
 namespace XboxBridge.Core.Storage;
 
-// Where a game's cover came from. All empty means the program's icon.
-public sealed record OwnedCover(Uri? Cover = null, Uri? WideArt = null, Uri? Logo = null, string? File = null);
+// Where a game's pictures came from. Cover, File and IsIcon are about the Library; the others are about Home.
+// All empty means the program's icon. Before there were two pictures, WideArt alone was the picture in both places.
+public sealed record OwnedCover(
+    Uri? Cover = null,
+    Uri? WideArt = null,
+    Uri? Logo = null,
+    string? File = null,
+    bool IsIcon = false,
+    string? HomeFile = null,
+    bool IsHomeUnwanted = false);
 
 // The details are null in a record that does not have them. The key is also null once another record has it.
 public sealed record OwnedGame(
@@ -18,7 +26,9 @@ public sealed record AppState(
     string? ProtectedApiKey,
     IReadOnlyList<OwnedGame> Owned,
     IReadOnlyDictionary<string, long> Links,
-    bool IsFirstRunDone = false);
+    bool IsFirstRunDone = false,
+    bool UsesTwoPictures = true,
+    bool IsPictureHintDone = false);
 
 // Tests pass their own wait, so that they need not sleep, and a later version, to see that older files still load.
 public sealed class StateStore(

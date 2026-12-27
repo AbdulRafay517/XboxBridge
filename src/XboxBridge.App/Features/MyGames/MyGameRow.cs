@@ -35,7 +35,12 @@ public sealed partial class MyGameRow(ListedGame game) : ObservableObject
             .Where(part => part.Length > 0));
 
     public GameDraft ToDraft() => new(
-        Title, ExecutablePath, game.Entry.Arguments, game.SteamGridDbId, new CoverChoice.KeepCurrent());
+        Title,
+        ExecutablePath,
+        game.Entry.Arguments,
+        game.SteamGridDbId,
+        new CoverChoice.KeepCurrent(),
+        CoverStore.HasTwoPictures(CoverFile) ? new HomeChoice.KeepCurrent(game.Home) : game.Home);
 
     // For Narrator, and anything else that asks for the item as text.
     public override string ToString() => Summary;

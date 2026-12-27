@@ -22,4 +22,7 @@ public sealed record ImageRequest
     public CoverChoice? Cover { get; }
 
     public string ExecutablePath { get; } = "";
+
+    // Of a file with two pictures, the one for Home instead of the one for the Library.
+    public bool IsForHome { get; init; }
 }

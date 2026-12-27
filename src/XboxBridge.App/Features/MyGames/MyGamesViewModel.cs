@@ -29,6 +29,7 @@ public sealed partial class MyGamesViewModel : ObservableObject
     private IReadOnlyList<MyGameRow> _all = [];
     private DateTimeOffset _loadedAt;
     private bool _isLoaded;
+    private bool _mayShowHint;
 
     public MyGamesViewModel(
         GameLibraryService games,
@@ -46,8 +47,11 @@ public sealed partial class MyGamesViewModel : ObservableObject
         _time = time;
         _notify = notify;
         _log = log;
+        Pictures = new PictureUpdate(games, work, log, text => ProgressText = text);
         xboxApp.PropertyChanged += (_, _) => Show();
     }
+
+    public PictureUpdate Pictures { get; }
 
     public ObservableCollection<MyGameRow> Rows { get; } = [];
 
@@ -68,7 +72,7 @@ public sealed partial class MyGamesViewModel : ObservableObject
 
     // Empty when nothing is being changed.
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsBusy), nameof(IsIdle))]
+    [NotifyPropertyChangedFor(nameof(IsBusy), nameof(IsIdle), nameof(CanUpdatePictures), nameof(HasPictureHint))]
     public partial string ProgressText { get; private set; } = "";
 
     public bool IsBusy => ProgressText.Length > 0;
@@ -81,6 +85,17 @@ public sealed partial class MyGamesViewModel : ObservableObject
 
     public bool HasNoMatches => _all.Count > 0 && Rows.Count == 0 && !HasProblem;
 
+    public bool HasOurs => !HasProblem && _all.Any(row => row.IsOurs);
+
+    public bool CanUpdatePictures => HasOurs && IsIdle && _xboxApp.IsFound && !IsStateReadOnly;
+
+    // Until it has been closed or followed once.
+    public bool HasPictureHint =>
+        _mayShowHint && CanUpdatePictures && _all.Any(row => PictureUpdater.CouldShowHomePicture(row.Game));
+
+    // From the settings, for the question before updating.
+    public bool UsesTwoPictures { get; private set; } = true;
+
     public MyGameRow? Find(Guid id) => _all.FirstOrDefault(row => row.Id == id);
 
     public async Task LoadAsync()
@@ -89,7 +104,7 @@ public sealed partial class MyGamesViewModel : ObservableObject
         try
         {
             await _loads.RunAsync(
-                _ => Task.Run(() => (Games: _games.List(), _state.IsReadOnly)),
+                _ => Task.Run(() => (Games: _games.List(), State: _state.Current, _state.IsReadOnly)),
                 (found, _) =>
                 {
                     _all = found.Games
@@ -98,6 +113,8 @@ public sealed partial class MyGamesViewModel : ObservableObject
                         .Select(game => _all.FirstOrDefault(row => row.Game == game) ?? new MyGameRow(game))
                         .ToArray();
                     IsStateReadOnly = found.IsReadOnly;
+                    UsesTwoPictures = found.State.UsesTwoPictures;
+                    _mayShowHint = UsesTwoPictures && !found.State.IsPictureHintDone;
                     ShowProblem(null);
                     return Task.CompletedTask;
                 });
@@ -181,6 +198,45 @@ public sealed partial class MyGamesViewModel : ObservableObject
         }
     }
 
+    // Gives every game of ours the kind of picture the setting asks for.
+    public async Task UpdatePicturesAsync()
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        _notify(null);
+        (Notice outcome, bool isDone) = await Pictures.RunAsync();
+        if (isDone)
+        {
+            await CloseHintAsync();
+        }
+
+        await LoadAsync();
+        ProgressText = "";
+        _notify(outcome);
+    }
+
+    public async Task CloseHintAsync()
+    {
+        if (!_mayShowHint)
+        {
+            return;
+        }
+
+        _mayShowHint = false;
+        OnPropertyChanged(nameof(HasPictureHint));
+        try
+        {
+            await Task.Run(() => _state.Update(state => state with { IsPictureHintDone = true }));
+        }
+        catch (Exception e)
+        {
+            _log.LogFailure(e, "Remembering that the hint was seen"); // it comes back next time, no more than that
+        }
+    }
+
     partial void OnFilterChanged(string value) => Show();
 
     partial void OnProgressTextChanged(string value) => Lock();
@@ -229,6 +285,9 @@ public sealed partial class MyGamesViewModel : ObservableObject
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(HasFilter));
         OnPropertyChanged(nameof(HasNoMatches));
+        OnPropertyChanged(nameof(HasOurs));
+        OnPropertyChanged(nameof(CanUpdatePictures));
+        OnPropertyChanged(nameof(HasPictureHint));
     }
 
     private void Lock()

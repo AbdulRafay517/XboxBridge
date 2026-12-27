@@ -241,12 +241,8 @@ public sealed class MyGamesViewModelTests
         Directory.CreateDirectory(_app.StateFolder);
         File.WriteAllText(Path.Combine(_app.StateFolder, "state.json"), """{"version":2}""");
         MyGamesViewModel view = new(
-            new GameLibraryService(
-                _app.Library,
-                new Core.Storage.StateStore(_app.StateFolder),
-                new CoverStore(_app.Paths, new FakeDownloader(), NullLogger<CoverStore>.Instance),
-                _app.Time,
-                NullLogger<GameLibraryService>.Instance),
+            TestGames.Service(
+                _app.Paths, _app.Library, new Core.Storage.StateStore(_app.StateFolder), new FakeDownloader(), _app.Time),
             new Core.Storage.StateStore(_app.StateFolder),
             _app.XboxApp,
             _app.Work,
@@ -333,6 +329,115 @@ public sealed class MyGamesViewModelTests
         Assert.AreEqual("Typed", shown[1].Draft.Title);
         Assert.IsNull(shown[1].Problem);
         CollectionAssert.AreEqual(new[] { "Braid" }, Titles());
+    }
+
+    private GameDraft WithHome(string name) => _app.Draft(name) with
+    {
+        Home = new HomeChoice.Remote(new Uri($"https://example.com/{name}.png"), null),
+    };
+
+    // Added while the setting was off, so Update pictures has something to do.
+    private async Task AddOldAsync(params string[] names)
+    {
+        _app.State.Update(state => state with { UsesTwoPictures = false });
+        await _app.Games.AddAsync(names.Select(WithHome).ToArray(), null, CancellationToken.None);
+        _app.State.Update(state => state with { UsesTwoPictures = true });
+        await _view.LoadAsync();
+    }
+
+    [TestMethod]
+    public async Task UpdatePictures_ReportsBothOutcomes_AndEndsTheHint()
+    {
+        await AddOldAsync("Braid", "Portal");
+        _app.Downloads.Failures[new Uri("https://example.com/Portal.png")] = new HttpRequestException("gone");
+        Assert.IsTrue(_view.HasPictureHint);
+        Assert.IsTrue(_view.CanUpdatePictures);
+
+        await _view.UpdatePicturesAsync();
+
+        Assert.AreEqual(
+            new Notice(
+                NoticeKind.Success,
+                $"Updated the pictures of 1 game. These could not be updated and keep their old picture: Portal. {Restart}",
+                NoticeAction.RestartXboxApp),
+            _app.LastNotice);
+        Assert.EndsWith(".svg", Row("Braid").CoverFile);
+        Assert.EndsWith(".png", Row("Portal").CoverFile);
+        Assert.IsFalse(_view.HasPictureHint);
+        Assert.IsTrue(_view.IsIdle);
+        Assert.IsTrue(new Core.Storage.StateStore(_app.StateFolder).Current.IsPictureHintDone);
+    }
+
+    [TestMethod]
+    public async Task UpdatePictures_NothingToDo_SaysSo_AndLeavesTheXboxAppAlone()
+    {
+        await _app.AddOursAsync("Braid");
+        await _view.LoadAsync();
+        int closes = _app.Xbox.CloseCount;
+        Assert.IsFalse(_view.HasPictureHint); // no wide art to use
+
+        await _view.UpdatePicturesAsync();
+
+        Assert.AreEqual(NoticeKind.Info, _app.LastNotice?.Kind);
+        Assert.Contains("nothing was changed", _app.LastNotice!.Text);
+        Assert.AreEqual(closes, _app.Xbox.CloseCount);
+    }
+
+    [TestMethod]
+    public async Task UpdatePictures_CanBeStopped_AlsoByClosingTheWindow()
+    {
+        await AddOldAsync("Braid");
+        _app.Downloads.Endless.Add(new Uri("https://example.com/Braid.png"));
+
+        Task updating = _view.UpdatePicturesAsync();
+        Assert.IsTrue(_view.Pictures.CanCancel);
+        Assert.IsTrue(_view.IsBusy);
+        Assert.IsFalse(Row("Braid").CanChange);
+        await _app.Work.FinishAsync(); // what the window does when it closes
+        await updating;
+
+        Assert.AreEqual(new Notice(NoticeKind.Info, "Stopped. No pictures were changed."), _app.LastNotice);
+        Assert.EndsWith(".png", Row("Braid").CoverFile);
+        Assert.IsTrue(_view.HasPictureHint);
+        Assert.IsTrue(Row("Braid").CanChange);
+    }
+
+    [TestMethod]
+    public async Task PictureHint_OnceClosed_NeverComesBack()
+    {
+        await AddOldAsync("Braid");
+
+        await _view.CloseHintAsync();
+        await _view.LoadAsync();
+
+        Assert.IsFalse(_view.HasPictureHint);
+        Assert.IsTrue(_view.CanUpdatePictures);
+    }
+
+    [TestMethod]
+    public async Task PictureHint_NotWithTheSettingOff_OrForOthersGames()
+    {
+        await _app.AddTheirsAsync("Doom");
+        await _view.LoadAsync();
+        Assert.IsFalse(_view.HasOurs || _view.HasPictureHint || _view.CanUpdatePictures);
+
+        await AddOldAsync("Braid");
+        _app.State.Update(state => state with { UsesTwoPictures = false });
+        await _view.LoadAsync();
+        Assert.IsFalse(_view.HasPictureHint);
+        Assert.IsFalse(_view.UsesTwoPictures);
+    }
+
+    [TestMethod]
+    public async Task Edit_StartsWithTheHomePictureTheFileHas_OrElseTheSavedOne()
+    {
+        HomeChoice home = WithHome("Braid").Home!;
+        await AddOldAsync("Braid");
+        Assert.AreEqual(home, Row("Braid").ToDraft().Home);
+
+        await _view.UpdatePicturesAsync();
+
+        Assert.AreEqual(new HomeChoice.KeepCurrent(home), Row("Braid").ToDraft().Home);
     }
 
     private static async Task Until(Func<bool> isTrue)

@@ -47,10 +47,12 @@ public sealed class StateStoreTests
     {
         OwnedGame linked = new(
             Guid.NewGuid(), 7, "Écran", @"d:\jeux\É.exe|-Fast",
-            new OwnedCover(WideArt: new Uri("https://example.com/wide.png"), Logo: new Uri("https://example.com/logo.png")));
-        OwnedGame unlinked = new(Guid.NewGuid(), null);
+            new OwnedCover(WideArt: new Uri("https://example.com/wide.png"), Logo: new Uri("https://example.com/logo.png"), IsIcon: true));
+        OwnedGame unlinked = new(Guid.NewGuid(), null, Cover: new OwnedCover(File: @"D:\a.png", HomeFile: @"D:\b.png", IsHomeUnwanted: true));
         new StateStore(_folder).Update(state => state with
         {
+            UsesTwoPictures = false,
+            IsPictureHintDone = true,
             Folders = [@"D:\Jeux é 日本"],
             Owned = [linked, unlinked],
             Links = new Dictionary<string, long> { [@"d:\jeux\É.exe|-Fast"] = 42 },
@@ -61,6 +63,7 @@ public sealed class StateStoreTests
         CollectionAssert.AreEqual(new[] { @"D:\Jeux é 日本" }, read.Folders.ToArray());
         CollectionAssert.AreEqual(new[] { linked, unlinked }, read.Owned.ToArray());
         Assert.AreEqual(42, read.Links[@"d:\jeux\É.exe|-Fast"]);
+        Assert.AreEqual((false, true), (read.UsesTwoPictures, read.IsPictureHintDone));
         CollectionAssert.AreEqual(new[] { _file }, Directory.GetFileSystemEntries(_folder));
     }
 
@@ -195,6 +198,8 @@ public sealed class StateStoreTests
         Assert.IsEmpty(state.Folders);
         Assert.IsEmpty(state.Owned);
         Assert.IsEmpty(state.Links);
+        Assert.IsTrue(state.UsesTwoPictures);
+        Assert.IsFalse(state.IsPictureHintDone);
     }
 
     [TestMethod]

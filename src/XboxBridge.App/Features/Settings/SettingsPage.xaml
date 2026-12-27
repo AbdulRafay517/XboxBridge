@@ -114,6 +114,26 @@
                         AutomationProperties.Name="Restart the Xbox app"
                         IsEnabled="{x:Bind XboxApp.IsFound, Mode=OneWay}" />
                 </Grid>
+                <Grid Style="{StaticResource Card}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Style="{StaticResource CardIcon}" Glyph="&#xE8B9;" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="Different pictures in the Library and on Home" TextWrapping="Wrap" />
+                        <TextBlock Style="{StaticResource CardDescription}" Text="Turn this off if pictures stop showing after an Xbox app update." />
+                    </StackPanel>
+                    <ToggleSwitch
+                        Grid.Column="2"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="Different pictures in the Library and on Home"
+                        IsEnabled="{x:Bind local:SettingsPage.Not(ViewModel.IsStateReadOnly), Mode=OneWay}"
+                        IsOn="{x:Bind ViewModel.UsesTwoPictures, Mode=OneWay}"
+                        Toggled="TwoPictures_Toggled" />
+                </Grid>
                 <TextBlock x:Name="BackupsTitle" Style="{StaticResource Section}" Text="Backups" />
                 <Grid Style="{StaticResource Card}">
                     <Grid.ColumnDefinitions>

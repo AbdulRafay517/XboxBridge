@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using XboxBridge.App.Shared;
 using XboxBridge.App.Shell;
 using XboxBridge.Core.Abstractions;
@@ -24,7 +25,8 @@ public sealed partial class GameFormDialog : ContentDialog
     // Centred in the window, so staying below the title bar costs the same space at the bottom.
     private const double TitleBars = 2 * 52;
 
-    private readonly LatestOnly _previews = new();
+    private readonly LatestOnly _libraryPreview = new();
+    private readonly LatestOnly _homePreview = new();
     private FrameworkElement? _frame;
     private GameDraft? _saved;
     private bool _opensSettings;
@@ -69,13 +71,10 @@ public sealed partial class GameFormDialog : ContentDialog
 
     public static bool? Checked(bool value) => value;
 
-    public static bool? Not(bool value) => !value;
-
     // The paths often differ only at the end, which is the part that gets cut off.
     public static string NameFirst(string path) => $"{Path.GetFileName(path)}  \u2022  {Path.GetDirectoryName(path)}";
 
-    // A finished cover shows its centre, as in the Library; any other image is shown whole.
-    public static Stretch TileStretch(ImageRequest? image) => image?.Cover is null ? Stretch.Uniform : Stretch.UniformToFill;
+    public static Stretch TileStretch(bool showsCentre) => showsCentre ? Stretch.UniformToFill : Stretch.Uniform;
 
     public static Visibility VisibleIfText(string text) => text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
@@ -92,7 +91,6 @@ public sealed partial class GameFormDialog : ContentDialog
     {
         XamlRoot.Changed += XamlRoot_Changed;
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
-        ViewModel.Covers.PropertyChanged += Covers_PropertyChanged;
         await ViewModel.LoadAsync();
     }
 
@@ -100,9 +98,9 @@ public sealed partial class GameFormDialog : ContentDialog
     {
         XamlRoot.Changed -= XamlRoot_Changed;
         ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
-        ViewModel.Covers.PropertyChanged -= Covers_PropertyChanged;
         ViewModel.Close();
-        _previews.Cancel();
+        _libraryPreview.Cancel();
+        _homePreview.Cancel();
     }
 
     private void XamlRoot_Changed(XamlRoot sender, XamlRootChangedEventArgs args) => Fit();
@@ -124,7 +122,7 @@ public sealed partial class GameFormDialog : ContentDialog
         Grid.SetRow(CoverPart, hasTwoColumns ? 0 : 1);
     }
 
-    private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    private async void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
         {
@@ -134,28 +132,26 @@ public sealed partial class GameFormDialog : ContentDialog
             case nameof(ViewModel.Message):
                 MessageBar.Show(ViewModel.Message);
                 break;
-        }
-    }
-
-    private async void Covers_PropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(CoverPicker.Preview) && ViewModel.Covers.Preview is { } preview)
-        {
-            await ShowPreviewAsync(preview);
+            case nameof(ViewModel.LibraryPreview):
+                await ShowPreviewAsync(_libraryPreview, ViewModel.LibraryPreview, image => LibraryPreview.ImageSource = image);
+                break;
+            case nameof(ViewModel.HomePreview):
+                await ShowPreviewAsync(_homePreview, ViewModel.HomePreview, image => HomePreview.Source = image);
+                break;
         }
     }
 
     // The list gets the new path first; a binding could set the selection before it is there.
     private void ShowExecutable() => ExecutableBox.SelectedItem = ViewModel.HasExecutable ? ViewModel.ExecutablePath : null;
 
-    private Task ShowPreviewAsync(byte[] preview) => _previews.RunAsync(
-        _ => ImageLoader.DecodeAsync(preview, 0),
-        (image, _) =>
-        {
-            LibraryPreview.ImageSource = image;
-            HomePreview.Source = image;
-            return Task.CompletedTask;
-        });
+    private static Task ShowPreviewAsync(LatestOnly turns, byte[]? preview, Action<BitmapImage> show) =>
+        preview is null ? Task.CompletedTask : turns.RunAsync(
+            _ => ImageLoader.DecodeAsync(preview, 0),
+            (image, _) =>
+            {
+                show(image);
+                return Task.CompletedTask;
+            });
 
     private async void Save_Click(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
@@ -215,24 +211,10 @@ public sealed partial class GameFormDialog : ContentDialog
         }
     }
 
-    private async void CoverStyle_Checked(object sender, RoutedEventArgs e) => await ViewModel.Covers.ChooseStyleAsync(isWide: false);
-
-    private async void WideStyle_Checked(object sender, RoutedEventArgs e) => await ViewModel.Covers.ChooseStyleAsync(isWide: true);
-
-    private async void TileGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void Logo_Click(object sender, RoutedEventArgs e)
     {
-        if (TileGrid.SelectedItem is CoverTile tile)
-        {
-            await ViewModel.Covers.ChooseAsync(tile.Choice);
-        }
-    }
-
-    private async void OwnImage_Click(object sender, RoutedEventArgs e)
-    {
-        if (await Pickers.PickFileAsync(XamlRoot, ViewModel.Tell, ".png", ".jpg", ".jpeg", ".bmp") is { } path)
-        {
-            await ViewModel.Covers.ChooseOwnImageAsync(path);
-        }
+        await ViewModel.Home.ShowLogoAsync(LogoBox.IsChecked is true);
+        LogoBox.IsChecked = ViewModel.Home.ShowsLogo; // if the picture could not be loaded
     }
 
     private void OpenSettings_Click(object sender, RoutedEventArgs e)

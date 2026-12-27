@@ -12,9 +12,21 @@ internal sealed class FakeArtProvider(ArtSource source) : IArtProvider
 
     public IReadOnlyList<CoverOption> Covers { get; set; } = [];
 
+    public IReadOnlyList<CoverOption> Wide { get; set; } = [];
+
+    public IReadOnlyList<CoverOption> Logos { get; set; } = [];
+
     public Exception? SearchFailure { get; set; }
 
     public Exception? CoversFailure { get; set; }
+
+    public Exception? WideFailure { get; set; }
+
+    public Exception? LogosFailure { get; set; }
+
+    public int WideRequests { get; private set; }
+
+    public int LogoRequests { get; private set; }
 
     public List<string> Searches { get; } = [];
 
@@ -28,9 +40,17 @@ internal sealed class FakeArtProvider(ArtSource source) : IArtProvider
     public Task<IReadOnlyList<CoverOption>> CoversAsync(long gameId, CancellationToken ct) =>
         CoversFailure is null ? Task.FromResult(Covers) : Task.FromException<IReadOnlyList<CoverOption>>(CoversFailure);
 
-    public Task<IReadOnlyList<CoverOption>> WideArtAsync(long gameId, CancellationToken ct) => throw new NotSupportedException();
+    public Task<IReadOnlyList<CoverOption>> WideArtAsync(long gameId, CancellationToken ct)
+    {
+        WideRequests++;
+        return WideFailure is null ? Task.FromResult(Wide) : Task.FromException<IReadOnlyList<CoverOption>>(WideFailure);
+    }
 
-    public Task<IReadOnlyList<CoverOption>> LogosAsync(long gameId, CancellationToken ct) => throw new NotSupportedException();
+    public Task<IReadOnlyList<CoverOption>> LogosAsync(long gameId, CancellationToken ct)
+    {
+        LogoRequests++;
+        return LogosFailure is null ? Task.FromResult(Logos) : Task.FromException<IReadOnlyList<CoverOption>>(LogosFailure);
+    }
 }
 
 internal sealed class FakeDownloader : IImageDownloader

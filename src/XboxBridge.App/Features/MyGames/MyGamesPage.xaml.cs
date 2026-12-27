@@ -12,6 +12,7 @@ namespace XboxBridge.App.Features.MyGames;
 public sealed partial class MyGamesPage : Page, IMessagePlace
 {
     private readonly MainWindow _window = App.Services.GetRequiredService<MainWindow>();
+    private Task _loading = Task.CompletedTask;
 
     public MyGamesPage()
     {
@@ -26,11 +27,26 @@ public sealed partial class MyGamesPage : Page, IMessagePlace
 
     public static string RemoveName(string title) => $"Remove {title}";
 
+    // The page may only just have opened, so the caller says where to ask.
+    public async Task UpdatePicturesAsync(XamlRoot root)
+    {
+        await _loading; // it tells which question to ask
+        string effect = ViewModel.UsesTwoPictures
+            ? "Games with wide art will show it on Home. The Library keeps their covers."
+            : "Home will show the same picture as the Library.";
+        if (await Dialogs.ConfirmAsync(
+            root, "Update the pictures of your games?", $"{effect}\n\n{XboxAppNotes.BeforeChange}", "Update"))
+        {
+            await ViewModel.UpdatePicturesAsync();
+        }
+    }
+
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         _window.Activated += Window_Activated;
         ViewModel.Filter = "";
-        await ViewModel.LoadAsync();
+        _loading = ViewModel.LoadAsync();
+        await _loading;
     }
 
     // The bindings would otherwise keep this page alive for as long as the view model.
@@ -76,6 +92,10 @@ public sealed partial class MyGamesPage : Page, IMessagePlace
             await ViewModel.RemoveAsync(row);
         }
     }
+
+    private async void UpdatePictures_Click(object sender, RoutedEventArgs e) => await UpdatePicturesAsync(XamlRoot);
+
+    private async void PictureHint_CloseButtonClick(InfoBar sender, object args) => await ViewModel.CloseHintAsync();
 
     private async void TryAgain_Click(object sender, RoutedEventArgs e) => await ViewModel.LoadAsync();
 

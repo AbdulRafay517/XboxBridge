@@ -5,7 +5,7 @@ using XboxBridge.Core.Games;
 namespace XboxBridge.App.Shared;
 
 // Call from the UI thread.
-public sealed class ImageLoader(IImageDownloader downloader, CoverStore covers)
+public sealed class ImageLoader(IImageDownloader downloader, CoverMaker maker)
 {
     private const int LoadsAtOnce = 4;
     private const int MaxKept = 200;
@@ -53,8 +53,14 @@ public sealed class ImageLoader(IImageDownloader downloader, CoverStore covers)
 
     private Task<byte[]> ReadAsync(ImageRequest request, CancellationToken ct) => request switch
     {
-        { Cover: { } cover } => covers.ComposeAsync(cover, request.ExecutablePath, ct),
-        { Address: { IsFile: true } file } => File.ReadAllBytesAsync(file.LocalPath, ct),
+        { Cover: { } cover } => maker.ComposeAsync(cover, request.ExecutablePath, ct),
+        { Address: { IsFile: true } file } => ReadFileAsync(file.LocalPath, request.IsForHome, ct),
         _ => downloader.DownloadAsync(request.Address!, ct),
     };
+
+    private static async Task<byte[]> ReadFileAsync(string file, bool isForHome, CancellationToken ct)
+    {
+        SavedPictures? pictures = await CoverStore.ReadAsync(file, ct);
+        return (isForHome ? pictures?.Large : pictures?.Small) ?? throw new InvalidImageException();
+    }
 }

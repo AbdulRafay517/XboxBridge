@@ -180,67 +180,6 @@
                     x:Name="CoverPart"
                     Grid.Column="1"
                     Spacing="12">
-                    <Grid MinHeight="32">
-                        <TextBlock
-                            VerticalAlignment="Center"
-                            Text="Cover"
-                            Visibility="{x:Bind local:GameFormDialog.VisibleUnless(ViewModel.Covers.HasWideArt), Mode=OneWay}" />
-                        <StackPanel
-                            AutomationProperties.Name="Cover style"
-                            Orientation="Horizontal"
-                            Spacing="16"
-                            Visibility="{x:Bind ViewModel.Covers.HasWideArt, Mode=OneWay}">
-                            <RadioButton
-                                MinWidth="0"
-                                Checked="CoverStyle_Checked"
-                                Content="Cover"
-                                GroupName="CoverStyle"
-                                IsChecked="{x:Bind local:GameFormDialog.Not(ViewModel.Covers.IsWide), Mode=OneWay}" />
-                            <RadioButton
-                                MinWidth="0"
-                                Checked="WideStyle_Checked"
-                                Content="Wide art"
-                                GroupName="CoverStyle"
-                                IsChecked="{x:Bind local:GameFormDialog.Checked(ViewModel.Covers.IsWide), Mode=OneWay}" />
-                        </StackPanel>
-                        <Button
-                            HorizontalAlignment="Right"
-                            AccessKey="I"
-                            Click="OwnImage_Click"
-                            Content="Use my own image" />
-                    </Grid>
-                    <!-- Keeps its height, so the form does not jump each time something loads. -->
-                    <Grid Height="4">
-                        <ProgressBar
-                            AutomationProperties.Name="Loading covers"
-                            IsIndeterminate="True"
-                            Visibility="{x:Bind ViewModel.IsLoadingCovers, Mode=OneWay}" />
-                    </Grid>
-                    <TextBlock
-                        AutomationProperties.LiveSetting="Polite"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Style="{StaticResource CaptionTextBlockStyle}"
-                        Text="{x:Bind ViewModel.Covers.Note, Mode=OneWay}"
-                        Visibility="{x:Bind local:GameFormDialog.VisibleIfText(ViewModel.Covers.Note), Mode=OneWay}" />
-                    <GridView
-                        x:Name="TileGrid"
-                        MaxHeight="216"
-                        AutomationProperties.Name="Covers"
-                        ItemsSource="{x:Bind ViewModel.Covers.Tiles, Mode=OneWay}"
-                        SelectedItem="{x:Bind ViewModel.Covers.SelectedTile, Mode=OneWay}"
-                        SelectionChanged="TileGrid_SelectionChanged">
-                        <GridView.ItemTemplate>
-                            <DataTemplate x:DataType="local:CoverTile">
-                                <shared:CoverImage
-                                    Width="{x:Bind Width}"
-                                    Height="90"
-                                    Request="{x:Bind Image}"
-                                    Stretch="{x:Bind local:GameFormDialog.TileStretch(Image)}"
-                                    ToolTipService.ToolTip="{x:Bind Name}" />
-                            </DataTemplate>
-                        </GridView.ItemTemplate>
-                    </GridView>
-
                     <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Preview" />
                     <StackPanel Orientation="Horizontal" Spacing="16">
                         <StackPanel Spacing="4">
@@ -290,11 +229,11 @@
                                     AutomationProperties.AccessibilityView="Raw"
                                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                     Glyph="&#xE8B9;"
-                                    Visibility="{x:Bind ViewModel.Covers.NeedsPlaceholder, Mode=OneWay}" />
+                                    Visibility="{x:Bind ViewModel.HomeNeedsPlaceholder, Mode=OneWay}" />
                                 <ProgressRing
                                     Width="24"
                                     Height="24"
-                                    IsActive="{x:Bind ViewModel.Covers.IsPreviewLoading, Mode=OneWay}" />
+                                    IsActive="{x:Bind ViewModel.IsHomeLoading, Mode=OneWay}" />
                             </Grid>
                             <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="Home" />
                         </StackPanel>
@@ -304,6 +243,33 @@
                         Style="{StaticResource CaptionTextBlockStyle}"
                         Text="The cover could not be shown."
                         Visibility="{x:Bind ViewModel.Covers.HasPreviewFailed, Mode=OneWay}" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="The Home picture could not be shown."
+                        Visibility="{x:Bind ViewModel.Home.HasPreviewFailed, Mode=OneWay}" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="Different pictures are turned off in Settings, so Home shows the cover too."
+                        Visibility="{x:Bind local:GameFormDialog.VisibleUnless(ViewModel.UsesTwoPictures), Mode=OneWay}" />
+                    <local:PicturePart
+                        Header="Library cover"
+                        OwnImageKey="I"
+                        Picker="{x:Bind ViewModel.Covers}" />
+                    <StackPanel Spacing="4">
+                        <local:PicturePart
+                            Header="Home picture"
+                            OwnImageKey="H"
+                            Picker="{x:Bind ViewModel.Home}" />
+                        <CheckBox
+                            x:Name="LogoBox"
+                            AccessKey="L"
+                            Click="Logo_Click"
+                            Content="Show the logo"
+                            IsChecked="{x:Bind local:GameFormDialog.Checked(ViewModel.Home.ShowsLogo), Mode=OneWay}"
+                            Visibility="{x:Bind ViewModel.Home.HasLogo, Mode=OneWay}" />
+                    </StackPanel>
                 </StackPanel>
             </Grid>
         </ScrollViewer>

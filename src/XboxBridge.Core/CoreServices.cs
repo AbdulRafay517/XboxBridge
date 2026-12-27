@@ -51,6 +51,8 @@ public static class CoreServices
         .AddSingleton<IArtProvider>(provider => provider.GetRequiredService<SteamGridDbProvider>())
         .AddSingleton<IArtProvider, SteamStoreProvider>()
         .AddSingleton<CoverStore>()
+        .AddSingleton<CoverMaker>()
+        .AddSingleton<PictureUpdater>()
         .AddSingleton<ReviewService>()
         .AddSingleton<GameLibraryService>();
 }

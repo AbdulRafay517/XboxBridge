@@ -35,7 +35,7 @@ public sealed partial class GameFormViewModel : ObservableObject
     public GameFormViewModel(
         ArtFinder finder,
         FolderGameSource folders,
-        CoverStore covers,
+        CoverMaker maker,
         GameLibraryService games,
         ILogger<GameFormViewModel> log)
     {
@@ -47,22 +47,32 @@ public sealed partial class GameFormViewModel : ObservableObject
         _searches = new LatestOnly(() => OnPropertyChanged(nameof(IsSearching)));
         _art = new LatestOnly(() =>
         {
-            OnPropertyChanged(nameof(IsLoadingCovers));
+            Covers!.IsLoading = Home!.IsLoading = IsLoadingArt;
             OnPropertyChanged(nameof(CanSave));
         });
-        Covers = new CoverPicker(covers, finder, notice => Message = notice);
-        Covers.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(CoverPicker.IsPreviewLoading))
-            {
-                OnPropertyChanged(nameof(CanSave));
-            }
-        };
+        Covers = new CoverPicker(maker, finder, Tell);
+        Home = new HomePicker(maker, finder, Tell);
+        Covers.PropertyChanged += Picker_PropertyChanged;
+        Home.PropertyChanged += Picker_PropertyChanged;
         SelectedResult = _notLinked;
         Results = [_notLinked];
     }
 
     public CoverPicker Covers { get; }
+
+    public HomePicker Home { get; }
+
+    // From the settings. Without it Home shows the same picture as the Library.
+    public bool UsesTwoPictures { get; private set; } = true;
+
+    // What each place will really show.
+    public byte[]? LibraryPreview => Covers.Preview;
+
+    public byte[]? HomePreview => UsesTwoPictures && Home.Preview is { Length: > 0 } picture ? picture : Covers.Preview;
+
+    public bool IsHomeLoading => Covers.IsPreviewLoading || Home.IsPreviewLoading;
+
+    public bool HomeNeedsPlaceholder => HomePreview is null && !IsHomeLoading;
 
     public bool IsNew { get; private set; } = true;
 
@@ -113,14 +123,15 @@ public sealed partial class GameFormViewModel : ObservableObject
 
     public bool IsSearching => _searches.IsBusy;
 
-    public bool IsLoadingCovers => _art.IsBusy;
+    private bool IsLoadingArt => _art.IsBusy;
 
-    // Not while a cover loads: the game before would lend this one its cover, or a broken image would be saved.
+    // Not while a picture loads: the game before would lend this one its cover, or a broken image would be saved.
     public bool CanSave => IsExecutableValid
         && !string.IsNullOrWhiteSpace(Title)
         && !IsSaving
-        && !IsLoadingCovers
-        && !Covers.IsPreviewLoading;
+        && !IsLoadingArt
+        && !Covers.IsPreviewLoading
+        && !Home.IsPreviewLoading;
 
     // Empty when there is nothing to offer.
     public string OfferedTitle => SelectedResult.Match?.Name is { } name && name != Title ? name : "";
@@ -151,6 +162,7 @@ public sealed partial class GameFormViewModel : ObservableObject
         SetExecutable(existing.ExecutablePath);
         SearchText = existing.Title;
         Covers.Open(existing.Cover, ExecutablePath, currentImage);
+        Home.Open(existing.Home, currentImage);
         if (existing.SteamGridDbId is { } id)
         {
             SelectedResult = new GameResult(new GameMatch(ArtSource.SteamGridDb, id, existing.Title, null));
@@ -162,12 +174,13 @@ public sealed partial class GameFormViewModel : ObservableObject
     {
         await _finder.CheckKeyAsync();
         OnPropertyChanged(nameof(KeyNote));
+        await ReadSettingAsync();
         if (IsNew || _closing.IsCancellationRequested)
         {
             return;
         }
 
-        List<Task> work = [CheckExecutableAsync(), Covers.ShowPreviewAsync(), SearchAsync(SearchText, TimeSpan.Zero)];
+        List<Task> work = [CheckExecutableAsync(), Covers.ShowPreviewAsync(), Home.ShowPreviewAsync(), SearchAsync(SearchText, TimeSpan.Zero)];
         if (SelectedResult.IsGame)
         {
             work.Add(NameLinkedGameAsync(SelectedResult));
@@ -185,6 +198,7 @@ public sealed partial class GameFormViewModel : ObservableObject
         _searches.Close();
         _art.Close();
         Covers.Close();
+        Home.Close();
     }
 
     public async Task ChooseExecutableAsync(string path)
@@ -264,7 +278,7 @@ public sealed partial class GameFormViewModel : ObservableObject
 
         // Steam numbers its games differently, so only a SteamGridDB game can be remembered.
         long? link = SelectedResult.Match is { Source: ArtSource.SteamGridDb } match ? match.Id : null;
-        GameDraft draft = new(Title.Trim(), ExecutablePath, Arguments.Trim(), link, Covers.Cover);
+        GameDraft draft = new(Title.Trim(), ExecutablePath, Arguments.Trim(), link, Covers.Cover, Home.Home);
         Message = null;
         if (_isInLibrary)
         {
@@ -289,6 +303,37 @@ public sealed partial class GameFormViewModel : ObservableObject
     }
 
     partial void OnTitleChanged(string value) => _isTitleTyped = !_isSuggesting && value.Length > 0;
+
+    private void Picker_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(PicturePicker.IsPreviewLoading):
+                OnPropertyChanged(nameof(CanSave));
+                OnPropertyChanged(nameof(IsHomeLoading));
+                OnPropertyChanged(nameof(HomeNeedsPlaceholder));
+                break;
+            case nameof(PicturePicker.Preview):
+                OnPropertyChanged(nameof(HomePreview));
+                OnPropertyChanged(nameof(LibraryPreview));
+                break;
+        }
+    }
+
+    private async Task ReadSettingAsync()
+    {
+        try
+        {
+            UsesTwoPictures = await Task.Run(() => _games.UsesTwoPictures);
+        }
+        catch (Exception e)
+        {
+            _log.LogFailure(e, "Reading the settings"); // saving will say so too
+        }
+
+        OnPropertyChanged(nameof(UsesTwoPictures));
+        OnPropertyChanged(nameof(HomePreview));
+    }
 
     private void SuggestTitle(string title)
     {
@@ -438,13 +483,14 @@ public sealed partial class GameFormViewModel : ObservableObject
     private Task LoadArtAsync(GameResult result, bool isNewGame)
     {
         Covers.ClearNote();
+        Home.ClearNote();
         return _art.RunAsync(
             ct => result.Match is { } match ? _finder.ArtAsync(match, result.Covers, ct) : Task.FromResult(Art.None),
             (art, _) =>
             {
                 OnPropertyChanged(nameof(KeyNote));
                 result.Covers ??= art.Covers;
-                return Covers.ShowArtAsync(art, isNewGame);
+                return Task.WhenAll(Covers.ShowArtAsync(art, isNewGame), Home.ShowArtAsync(art, isNewGame));
             });
     }
 

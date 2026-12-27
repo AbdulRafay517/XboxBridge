@@ -28,21 +28,46 @@ internal static class GameLinks
     };
 
     public static OwnedGame OwnedFor(Guid id, GameDraft draft, OwnedCover? current) =>
-        new(id, draft.SteamGridDbId, draft.Title, KeyOf(draft), draft.Cover switch
+        new(id, draft.SteamGridDbId, draft.Title, KeyOf(draft), Saved(draft.Cover, draft.Home, current));
+
+    // What stays as it is keeps its record, so it can still be made again.
+    public static OwnedCover? Saved(CoverChoice cover, HomeChoice? home, OwnedCover? current)
+    {
+        if (cover is CoverChoice.KeepCurrent && home is HomeChoice.KeepCurrent)
+        {
+            return current;
+        }
+
+        OwnedCover saved = (cover is CoverChoice.KeepCurrent ? ChoiceOf(current) : cover) switch
         {
             CoverChoice.Remote remote => new OwnedCover(Cover: remote.Url),
-            CoverChoice.WideArt wide => new OwnedCover(WideArt: wide.Art, Logo: wide.Logo),
             CoverChoice.LocalFile local => new OwnedCover(File: local.Path),
-            CoverChoice.ExecutableIcon => new OwnedCover(),
-            _ => current,
-        });
+            _ => new OwnedCover(IsIcon: true),
+        };
+        return (home is HomeChoice.KeepCurrent ? HomeOf(current) : home) switch
+        {
+            HomeChoice.Remote remote => saved with { WideArt = remote.Art, Logo = remote.Logo },
+            HomeChoice.LocalFile local => saved with { HomeFile = local.Path },
+            HomeChoice.None => saved with { IsHomeUnwanted = true },
+            _ => saved,
+        };
+    }
 
+    // Older versions saved only the wide art when that was the cover, so there it stays the cover too.
     public static CoverChoice ChoiceOf(OwnedCover? cover) => cover switch
     {
         { Cover: { } url } => new CoverChoice.Remote(url),
-        { WideArt: { } art } => new CoverChoice.WideArt(art, cover.Logo),
         { File: { } file } => new CoverChoice.LocalFile(file),
+        { WideArt: { } art, IsIcon: false } => new CoverChoice.Remote(art),
         _ => new CoverChoice.ExecutableIcon(),
+    };
+
+    public static HomeChoice? HomeOf(OwnedCover? cover) => cover switch
+    {
+        { WideArt: { } art } => new HomeChoice.Remote(art, cover.Logo),
+        { HomeFile: { } file } => new HomeChoice.LocalFile(file),
+        { IsHomeUnwanted: true } => new HomeChoice.None(),
+        _ => null,
     };
 
     // The old key goes, because the executable or arguments may have changed.

@@ -48,6 +48,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     public partial bool IsStateReadOnly { get; private set; }
 
     [ObservableProperty]
+    public partial bool UsesTwoPictures { get; private set; } = true;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRestore))]
     public partial bool IsRestoring { get; private set; }
 
@@ -58,12 +61,43 @@ public sealed partial class SettingsViewModel : ObservableObject
         try
         {
             IsStateReadOnly = await Task.Run(() => _state.IsReadOnly);
+            UsesTwoPictures = await Task.Run(() => _state.Current.UsesTwoPictures);
             Backups = await Task.Run(() => _library.Backups().Select(ToRow).ToArray());
             HasNoBackups = Backups.Count == 0;
         }
         catch (Exception e)
         {
             Report(e, "Reading the settings");
+        }
+    }
+
+    public async Task UseTwoPicturesAsync(bool isWanted)
+    {
+        if (isWanted == UsesTwoPictures)
+        {
+            return;
+        }
+
+        try
+        {
+            bool hasGames = await Task.Run(() => _state.Current.Owned.Count > 0);
+
+            // With games to update, the message below says what the hint in My games would.
+            await Task.Run(() => _state.Update(state => state with
+            {
+                UsesTwoPictures = isWanted,
+                IsPictureHintDone = state.IsPictureHintDone || hasGames,
+            }));
+            UsesTwoPictures = isWanted;
+            _notify(!hasGames ? null : new Notice(
+                NoticeKind.Info,
+                "This counts for games you save from now on. To change the games you added before, update their pictures.",
+                NoticeAction.UpdatePictures));
+        }
+        catch (Exception e)
+        {
+            OnPropertyChanged(nameof(UsesTwoPictures)); // the switch goes back
+            Report(e, "Saving the picture setting");
         }
     }
 

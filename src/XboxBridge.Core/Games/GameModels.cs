@@ -2,15 +2,16 @@ using XboxBridge.Core.XboxLibrary;
 
 namespace XboxBridge.Core.Games;
 
-public abstract record CoverChoice
+public abstract record PictureChoice;
+
+// What the Library shows.
+public abstract record CoverChoice : PictureChoice
 {
     private CoverChoice()
     {
     }
 
     public sealed record Remote(Uri Url) : CoverChoice;
-
-    public sealed record WideArt(Uri Art, Uri? Logo) : CoverChoice;
 
     public sealed record LocalFile(string Path) : CoverChoice;
 
@@ -20,12 +21,34 @@ public abstract record CoverChoice
     public sealed record KeepCurrent : CoverChoice;
 }
 
-public sealed record GameDraft(
-    string Title, string ExecutablePath, string Arguments, long? SteamGridDbId, CoverChoice Cover);
+// What Home shows. No choice at all (null) means there is no such picture so far; None is what the user asked for.
+public abstract record HomeChoice : PictureChoice
+{
+    private HomeChoice()
+    {
+    }
 
-public sealed record ListedGame(LibraryEntry Entry, bool IsOurs, bool IsMissing, long? SteamGridDbId);
+    public sealed record None : HomeChoice;
+
+    public sealed record Remote(Uri Art, Uri? Logo) : HomeChoice;
+
+    public sealed record LocalFile(string Path) : HomeChoice;
+
+    // Only for editing a game whose file has a home picture. Saved is where it came from, if that is known.
+    public sealed record KeepCurrent(HomeChoice? Saved = null) : HomeChoice;
+}
+
+public sealed record GameDraft(
+    string Title, string ExecutablePath, string Arguments, long? SteamGridDbId, CoverChoice Cover, HomeChoice? Home = null);
+
+// Home is the saved choice, which the file may not show yet.
+public sealed record ListedGame(
+    LibraryEntry Entry, bool IsOurs, bool IsMissing, long? SteamGridDbId, HomeChoice? Home = null);
 
 public sealed record AddResult(int Added, IReadOnlyList<string> UsedIconInstead, IReadOnlyList<string> Skipped);
+
+// Failed names the games that keep their old picture because the new one could not be made.
+public sealed record UpdateResult(int Updated, IReadOnlyList<string> Failed, bool NeedsApiKey);
 
 // Covers prepared so far. When all are done, saving to the library begins.
 public sealed record AddProgress(int Done, int Total);

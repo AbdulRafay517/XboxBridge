@@ -13,6 +13,7 @@ public enum NoticeAction
     None,
     OpenSettings,
     RestartXboxApp,
+    UpdatePictures,
 }
 
 public sealed record Notice(NoticeKind Kind, string Text, NoticeAction Action = NoticeAction.None);

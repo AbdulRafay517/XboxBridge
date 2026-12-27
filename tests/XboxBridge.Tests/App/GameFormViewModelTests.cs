@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using XboxBridge.App.Features.GameForm;
 using XboxBridge.App.Shared;
 using XboxBridge.Core.Abstractions;
+using XboxBridge.Core.Artwork;
 using XboxBridge.Core.Artwork.SteamGridDb;
 using XboxBridge.Core.Games;
 using XboxBridge.Core.Sources.Folders;
@@ -79,17 +80,16 @@ public sealed class GameFormViewModelTests
     private GameFormViewModel Create()
     {
         SteamGridDbProvider steamGridDb = new(new HttpClient(_http), () => _key);
-        CoverStore covers = new(_paths, _downloads, NullLogger<CoverStore>.Instance);
+        CoverMaker maker = TestGames.Maker(_paths, _state, _downloads);
         return new GameFormViewModel(
             new ArtFinder([steamGridDb, _steam], steamGridDb, () => _key, NullLogger<ArtFinder>.Instance),
             new FolderGameSource(() => [], _ => null),
-            covers,
-            new GameLibraryService(
+            maker,
+            TestGames.Service(
+                _paths,
                 new LibraryStore(_paths, new FakeXboxApp(), TimeProvider.System, NullLogger<LibraryStore>.Instance),
                 _state,
-                covers,
-                TimeProvider.System,
-                NullLogger<GameLibraryService>.Instance),
+                _downloads),
             NullLogger<GameFormViewModel>.Instance);
     }
 
@@ -105,6 +105,9 @@ public sealed class GameFormViewModelTests
         new("My Portal", _exe, "-window", link, cover ?? new CoverChoice.ExecutableIcon());
 
     private static CoverChoice Remote(string name) => new CoverChoice.Remote(new Uri(Images + name));
+
+    private static HomeChoice Wide(string? logo) =>
+        new HomeChoice.Remote(new Uri(Images + "wide.png"), logo is null ? null : new Uri(Images + logo));
 
     private static GameResult Result(GameFormViewModel form, string title) => form.Results.Single(result => result.Title == title);
 
@@ -225,7 +228,7 @@ public sealed class GameFormViewModelTests
     }
 
     [TestMethod]
-    public async Task ChosenLink_IsSaved_WithTheFirstCover()
+    public async Task ChosenLink_IsSaved_WithTheFirstPictures()
     {
         GameFormViewModel form = await Open();
         await form.ChooseExecutableAsync(_exe);
@@ -233,7 +236,7 @@ public sealed class GameFormViewModelTests
 
         GameDraft? draft = await form.SaveAsync();
 
-        Assert.AreEqual(new GameDraft("Portal", _exe, "", 7, Remote("a.png")), draft);
+        Assert.AreEqual(new GameDraft("Portal", _exe, "", 7, Remote("a.png"), Wide("logo.png")), draft);
         Assert.AreEqual(7L, _state.Current.Links[GameKey.For(_exe, "")]);
     }
 
@@ -333,27 +336,140 @@ public sealed class GameFormViewModelTests
     }
 
     [TestMethod]
-    public async Task WideArt_IsOfferedOnlyWhenThereIsSome()
+    public async Task HomePicture_IsChosenApartFromTheCover()
     {
+        GameFormViewModel form = await OpenLinkedToPortal();
+        Assert.AreEqual(Wide("logo.png"), form.Home.Home);
+        Assert.AreEqual("Home picture 1", form.Home.SelectedTile?.Name);
+
+        await form.Covers.ChooseAsync(Remote("b.png"));
+        Assert.AreEqual(Wide("logo.png"), form.Home.Home);
+
+        await form.Home.ChooseAsync(new HomeChoice.None());
+        Assert.AreEqual(Remote("b.png"), form.Covers.Cover);
+        Assert.AreEqual("None (blurred cover)", form.Home.SelectedTile?.Name);
+        Assert.AreEqual(new HomeChoice.None(), (await form.SaveAsync())!.Home);
+    }
+
+    [TestMethod]
+    public async Task Previews_ShowWhatEachPlaceWillShow()
+    {
+        _downloads.Images[new Uri(Images + "wide.png")] = TestImage.Solid(System.Drawing.Color.Blue);
+        GameFormViewModel form = await OpenLinkedToPortal();
+        Assert.IsNotNull(form.LibraryPreview);
+        Assert.AreSame(form.Home.Preview, form.HomePreview);
+        Assert.AreNotSame(form.LibraryPreview, form.HomePreview);
+
+        await form.Home.ChooseAsync(new HomeChoice.None());
+        Assert.AreSame(form.LibraryPreview, form.HomePreview);
+    }
+
+    [TestMethod]
+    public async Task SettingOff_HomePreviewIsTheCover_ButTheChoiceIsKept()
+    {
+        _state.Update(state => state with { UsesTwoPictures = false });
+
+        GameFormViewModel form = await OpenLinkedToPortal();
+
+        Assert.IsFalse(form.UsesTwoPictures);
+        Assert.AreSame(form.LibraryPreview, form.HomePreview);
+        Assert.AreEqual(Wide("logo.png"), (await form.SaveAsync())!.Home);
+    }
+
+    [TestMethod]
+    public async Task Logo_CanBeLeftOut_AndStaysOutForTheNextPicture()
+    {
+        GameFormViewModel form = await OpenLinkedToPortal();
+        Assert.IsTrue(form.Home.HasLogo && form.Home.ShowsLogo);
+
+        await form.Home.ShowLogoAsync(false);
+        Assert.AreEqual(Wide(null), form.Home.Home);
+        Assert.IsTrue(form.Home.HasLogo);
+        Assert.IsFalse(form.Home.ShowsLogo);
+        Assert.AreEqual("Home picture 1", form.Home.SelectedTile?.Name);
+
+        await form.Home.ChooseAsync(new HomeChoice.None());
+        Assert.IsFalse(form.Home.HasLogo);
+        await form.Home.ChooseAsync(form.Home.Tiles.Single(tile => tile.Name == "Home picture 1").Choice);
+        Assert.AreEqual(Wide(null), form.Home.Home);
+
+        await form.Home.ShowLogoAsync(true);
+        Assert.AreEqual(Wide("logo.png"), form.Home.Home);
+    }
+
+    [TestMethod]
+    public async Task Edit_CurrentPictures_AreShownFromTheFile_AndTheLogoCanBeTakenOff()
+    {
+        byte[] small = CoverComposer.ToJpeg(TestImage.Solid(System.Drawing.Color.Red));
+        byte[] large = CoverComposer.ToJpeg(TestImage.Solid(System.Drawing.Color.Blue));
+        string file = AddFile("current.svg", TwoPictureFile.Create(small, large));
+        HomeChoice keep = new HomeChoice.KeepCurrent(Wide("logo.png"));
+
+        GameFormViewModel form = await Open(Existing(cover: new CoverChoice.KeepCurrent()) with { Home = keep }, file);
+
+        CollectionAssert.AreEqual(small, form.LibraryPreview);
+        CollectionAssert.AreEqual(large, form.HomePreview);
+        Assert.AreEqual("Current Home picture", form.Home.SelectedTile?.Name);
+        Assert.IsTrue(form.Home.SelectedTile!.Image!.IsForHome);
+        Assert.AreEqual(keep, (await form.SaveAsync())!.Home);
+
+        await form.Home.ShowLogoAsync(false);
+        Assert.AreEqual(Wide(null), form.Home.Home);
+        Assert.AreEqual(new CoverChoice.KeepCurrent(), form.Covers.Cover);
+    }
+
+    [TestMethod]
+    public async Task Edit_GameWithoutAHomePicture_IsNotGivenOneByItself()
+    {
+        GameFormViewModel form = await Open(Existing(link: 7, cover: Remote("b.png")));
+
+        Assert.AreEqual("None (blurred cover)", form.Home.SelectedTile?.Name);
+        Assert.HasCount(2, form.Home.Tiles);
+        Assert.IsNull((await form.SaveAsync())!.Home); // the user did not say no either
+    }
+
+    [TestMethod]
+    public async Task NewLink_KeepsTheUsersOwnHomePicture_AndAWishForNone()
+    {
+        string own = AddFile("mine.png", TestImage.Solid(System.Drawing.Color.Blue));
         GameFormViewModel form = await Open();
         await form.ChooseExecutableAsync(_exe);
+        await form.Home.ChooseOwnImageAsync(own);
         await form.ChooseResultAsync(Result(form, "Portal"));
-        await form.Covers.ChooseAsync(Remote("b.png"));
-        Assert.IsTrue(form.Covers.HasWideArt);
+        Assert.AreEqual(new HomeChoice.LocalFile(own), form.Home.Home);
 
-        await form.Covers.ChooseStyleAsync(isWide: true);
-        Assert.AreEqual(
-            new CoverChoice.WideArt(new Uri(Images + "wide.png"), new Uri(Images + "logo.png")), form.Covers.Cover);
-
-        await form.Covers.ChooseStyleAsync(isWide: false);
-        Assert.AreEqual(Remote("b.png"), form.Covers.Cover);
-
-        await form.Covers.ChooseStyleAsync(isWide: true);
+        await form.Home.ChooseAsync(new HomeChoice.None());
         await form.ChooseResultAsync(Result(form, "Portal Stories"));
-        Assert.IsFalse(form.Covers.HasWideArt);
-        Assert.IsFalse(form.Covers.IsWide);
-        Assert.AreEqual(new CoverChoice.ExecutableIcon(), form.Covers.Cover);
-        Assert.Contains("no covers", form.Covers.Note);
+        Assert.AreEqual(new HomeChoice.None(), form.Home.Home);
+        Assert.Contains("no wide art", form.Home.Note);
+    }
+
+    [TestMethod]
+    public async Task BrokenHomePicture_LeavesTheCoverAlone()
+    {
+        _downloads.Failures[new Uri(Images + "wide.png")] = new HttpRequestException("404");
+
+        GameFormViewModel form = await OpenLinkedToPortal();
+
+        Assert.AreEqual(Remote("a.png"), form.Covers.Cover);
+        Assert.IsNull(form.Home.Home);
+        Assert.Contains("blurred cover", form.Message!.Text);
+        Assert.IsTrue(form.CanSave);
+    }
+
+    [TestMethod]
+    public async Task Saving_WaitsForTheHomePicture()
+    {
+        GameFormViewModel form = await OpenLinkedToPortal();
+        Uri slow = new("https://example.com/slow.png");
+        _downloads.Endless.Add(slow);
+
+        Task choosing = form.Home.ChooseAsync(new HomeChoice.Remote(slow, null));
+
+        Assert.IsFalse(form.CanSave);
+        await form.Home.ChooseAsync(new HomeChoice.None());
+        await choosing;
+        Assert.IsTrue(form.CanSave);
     }
 
     [TestMethod]
@@ -425,29 +541,23 @@ public sealed class GameFormViewModelTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task NewLink_WhoseCoversFail_DropsThePreviousGamesCover(bool isWide)
+    public async Task NewLink_WhoseCoversFail_DropsThePreviousGamesPictures()
     {
         _failing = "/grids/game/8";
         GameFormViewModel form = await OpenLinkedToPortal();
-        await form.Covers.ChooseStyleAsync(isWide);
 
         await form.ChooseResultAsync(Result(form, "Portal Stories"));
 
         Assert.AreEqual(new CoverChoice.ExecutableIcon(), form.Covers.Cover);
-        Assert.IsFalse(form.Covers.HasWideArt);
+        Assert.IsNull(form.Home.Home);
         Assert.AreNotEqual("", form.Covers.Note);
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task Edit_NewLinkWhoseCoversFail_NeverReturnsToTheOldGamesCover(bool isWide)
+    public async Task Edit_NewLinkWhoseCoversFail_NeverReturnsToTheOldGamesCover()
     {
         _failing = "/grids/game/8";
-        CoverChoice original = isWide ? new CoverChoice.WideArt(new Uri(Images + "wide.png"), null) : Remote("b.png");
-        GameFormViewModel form = await Open(Existing(link: 7, cover: original));
+        GameFormViewModel form = await Open(Existing(link: 7, cover: Remote("b.png")));
         await form.Covers.ChooseAsync(Remote("a.png"));
 
         await form.ChooseResultAsync(Result(form, "Portal Stories"));
@@ -492,21 +602,6 @@ public sealed class GameFormViewModelTests
 
         Assert.AreEqual(new CoverChoice.ExecutableIcon(), form.Covers.Cover);
         Assert.AreEqual(NoticeKind.Error, form.Message?.Kind);
-    }
-
-    [TestMethod]
-    public async Task WideArt_FromAnUnlinkedGame_CannotBeChosenAgain()
-    {
-        GameFormViewModel form = await OpenLinkedToPortal();
-        await form.Covers.ChooseStyleAsync(isWide: true);
-        await form.ChooseResultAsync(Result(form, "Not linked"));
-        Assert.IsTrue(form.Covers.IsWide);
-
-        await form.Covers.ChooseStyleAsync(isWide: false);
-        await form.Covers.ChooseStyleAsync(isWide: true);
-
-        Assert.IsFalse(form.Covers.HasWideArt);
-        Assert.IsFalse(form.Covers.IsWide);
     }
 
     [TestMethod]

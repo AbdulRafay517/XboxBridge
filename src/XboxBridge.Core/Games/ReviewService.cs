@@ -1,4 +1,3 @@
-using System.Collections;
 using Microsoft.Extensions.Logging;
 using XboxBridge.Core.Abstractions;
 using XboxBridge.Core.Artwork.SteamGridDb;
@@ -29,7 +28,8 @@ public sealed class ReviewService(
 {
     private static readonly MatchResult NoMatch = new(null, false, []);
 
-    private sealed record Found(MatchResult Match, IReadOnlyList<CoverOption> Covers);
+    // The provider is the one that knows the match.
+    private sealed record Found(MatchResult Match, IReadOnlyList<CoverOption> Covers, IArtProvider? Provider);
 
     // Without the existing entries, because the library could not be read, our own games count as still there.
     public async Task<ReviewItem> ReviewAsync(
@@ -45,7 +45,7 @@ public sealed class ReviewService(
         {
             // Nothing to look up: the game has its title and cover.
             GameDraft known = new(
-                added.Title, executable, added.Arguments, ours?.SteamGridDbId, ChoiceOf(ours?.Cover));
+                added.Title, executable, added.Arguments, ours?.SteamGridDbId, ChoiceOf(ours?.Cover), HomeOf(ours?.Cover));
             return new ReviewItem(known, ReviewStatus.AlreadyAdded, NoMatch, game, added);
         }
 
@@ -53,7 +53,7 @@ public sealed class ReviewService(
         long? link = saved.Links.TryGetValue(GameKey.For(executable, arguments), out long linked) ? linked : null;
         if (gone is { Title: { } title, Cover: { } cover } && gone.SteamGridDbId == link)
         {
-            GameDraft before = new(title, executable, arguments, link, ChoiceOf(cover));
+            GameDraft before = new(title, executable, arguments, link, ChoiceOf(cover), HomeOf(cover));
             return new ReviewItem(before, goneStatus, NoMatch, game);
         }
 
@@ -70,7 +70,14 @@ public sealed class ReviewService(
             best is { Source: ArtSource.SteamGridDb } ? best.Id : null,
             found.Covers.Count > 0 ? new CoverChoice.Remote(found.Covers[0].Url) : new CoverChoice.ExecutableIcon());
 
+        // The status is settled first: a missing home picture never changes it.
         ReviewStatus status = gone is null ? StatusOf(game, found.Match, draft.Cover) : goneStatus;
+        if (status is ReviewStatus.Ready or ReviewStatus.CheckMatch && found.Provider is { } provider && best is not null)
+        {
+            (HomeChoice.Remote? home, _) = await sites.FindHomeAsync(provider, best.Id, log, ct).ConfigureAwait(false);
+            draft = draft with { Home = home };
+        }
+
         return new ReviewItem(draft, status, found.Match, game);
     }
 
@@ -141,13 +148,13 @@ public sealed class ReviewService(
     // The user chose this game, so when the site is down the link stays and nothing else is searched.
     private async Task<Found> FindLinkedAsync(long id, SearchTerm term, ArtSites sites, CancellationToken ct)
     {
-        GameMatch? game = await TryAsync(steamGridDb, () => steamGridDb.GetGameAsync(id, ct), sites, ct)
+        GameMatch? game = await sites.AskAsync(steamGridDb.Source, () => steamGridDb.GetGameAsync(id, ct), log, ct)
             .ConfigureAwait(false);
         IReadOnlyList<CoverOption>? covers = game is null
             ? null
-            : await TryAsync(steamGridDb, () => steamGridDb.CoversAsync(id, ct), sites, ct).ConfigureAwait(false);
+            : await sites.AskAsync(steamGridDb.Source, () => steamGridDb.CoversAsync(id, ct), log, ct).ConfigureAwait(false);
         game ??= new GameMatch(ArtSource.SteamGridDb, id, term.Text, null);
-        return new Found(new MatchResult(game, true, [game]), covers ?? []);
+        return new Found(new MatchResult(game, true, [game]), covers ?? [], steamGridDb);
     }
 
     private async Task<Found> SearchAsync(SearchTerm term, ArtSites sites, CancellationToken ct)
@@ -155,42 +162,18 @@ public sealed class ReviewService(
         foreach (IArtProvider provider in providers)
         {
             IReadOnlyList<GameMatch>? results =
-                await TryAsync(provider, () => provider.SearchAsync(term.Text, ct), sites, ct).ConfigureAwait(false);
+                await sites.AskAsync(provider.Source, () => provider.SearchAsync(term.Text, ct), log, ct).ConfigureAwait(false);
             if (results is not { Count: > 0 })
             {
                 continue;
             }
 
             MatchResult match = GameMatcher.Decide(term, results);
-            IReadOnlyList<CoverOption>? covers =
-                await TryAsync(provider, () => provider.CoversAsync(match.Best!.Id, ct), sites, ct).ConfigureAwait(false);
-            return new Found(match, covers ?? []);
+            IReadOnlyList<CoverOption>? covers = await sites
+                .AskAsync(provider.Source, () => provider.CoversAsync(match.Best!.Id, ct), log, ct).ConfigureAwait(false);
+            return new Found(match, covers ?? [], provider);
         }
 
-        return new Found(NoMatch, []);
-    }
-
-    private async Task<T?> TryAsync<T>(
-        IArtProvider provider, Func<Task<T>> ask, ArtSites sites, CancellationToken ct)
-        where T : class?
-    {
-        if (!sites.MayAsk(provider.Source))
-        {
-            return null;
-        }
-
-        try
-        {
-            T? answer = await ask().ConfigureAwait(false);
-            sites.Answered(provider.Source, answer is not (null or ICollection { Count: 0 }));
-            return answer;
-        }
-        catch (Exception e) when (ExpectedFailure.Is(e, ct))
-        {
-            sites.Failed(provider.Source, e);
-            log.LogWarning("{Source} did not answer: {ErrorType}", provider.Source, e.GetType().Name);
-            log.LogDebug(e, "Asking {Source} failed", provider.Source);
-            return null;
-        }
+        return new Found(NoMatch, [], null);
     }
 }

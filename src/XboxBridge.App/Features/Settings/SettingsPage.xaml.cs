@@ -27,6 +27,8 @@ public sealed partial class SettingsPage : Page, IMessagePlace
 
     public Panel MessagePlace => MessageGrid;
 
+    public static bool Not(bool value) => !value;
+
     public static string RestoreName(string backup) => $"Restore the backup from {backup}";
 
     public async Task ShowBackupsAsync()
@@ -66,6 +68,10 @@ public sealed partial class SettingsPage : Page, IMessagePlace
         await XboxApp.RestartAsync();
         button.IsEnabled = XboxApp.IsFound;
     }
+
+    // Also comes when the page itself sets the switch, which then changes nothing.
+    private async void TwoPictures_Toggled(object sender, RoutedEventArgs e) =>
+        await ViewModel.UseTwoPicturesAsync(((ToggleSwitch)sender).IsOn);
 
     private async void Restore_Click(object sender, RoutedEventArgs e)
     {
