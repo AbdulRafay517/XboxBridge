@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="XboxBridge.App.Features.AddGames.AddGamesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Padding="{StaticResource PagePadding}">
+        <TextBlock
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource BodyTextBlockStyle}"
+            Text="Games you find will appear here, ready to add to the Xbox app." />
+    </Grid>
+</Page>

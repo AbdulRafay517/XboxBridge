@@ -2,15 +2,16 @@
 <Application
     x:Class="XboxBridge.App.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:XboxBridge.App">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
-                <!-- Other merged dictionaries here -->
             </ResourceDictionary.MergedDictionaries>
-            <!-- Other app resources here -->
+            <!-- The page title and every page share the same left edge. -->
+            <Thickness x:Key="NavigationViewHeaderMargin">36,24,36,0</Thickness>
+            <Thickness x:Key="NavigationViewMinimalHeaderMargin">36,24,36,0</Thickness>
+            <Thickness x:Key="PagePadding">36,8,36,36</Thickness>
         </ResourceDictionary>
     </Application.Resources>
 </Application>
