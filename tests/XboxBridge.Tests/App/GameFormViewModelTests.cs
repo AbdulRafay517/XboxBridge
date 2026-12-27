@@ -441,15 +441,40 @@ public sealed class GameFormViewModelTests
     }
 
     [TestMethod]
-    public async Task Edit_NewLinkWhoseCoversFail_GoesBackToTheOriginalCover()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Edit_NewLinkWhoseCoversFail_NeverReturnsToTheOldGamesCover(bool isWide)
     {
         _failing = "/grids/game/8";
-        GameFormViewModel form = await Open(Existing(link: 7, cover: Remote("b.png")));
+        CoverChoice original = isWide ? new CoverChoice.WideArt(new Uri(Images + "wide.png"), null) : Remote("b.png");
+        GameFormViewModel form = await Open(Existing(link: 7, cover: original));
         await form.Covers.ChooseAsync(Remote("a.png"));
 
         await form.ChooseResultAsync(Result(form, "Portal Stories"));
 
-        Assert.AreEqual(Remote("b.png"), form.Covers.Cover);
+        Assert.AreEqual(new CoverChoice.ExecutableIcon(), form.Covers.Cover);
+    }
+
+    [TestMethod]
+    [DataRow("file")]
+    [DataRow("icon")]
+    [DataRow("current")]
+    public async Task Edit_NewLinkWhoseCoversFail_GoesBackToACoverThatIsNotFromTheOldLink(string kind)
+    {
+        _failing = "/grids/game/8";
+        string image = AddFile("mine.png", TestImage.Solid(System.Drawing.Color.Blue));
+        CoverChoice original = kind switch
+        {
+            "file" => new CoverChoice.LocalFile(image),
+            "icon" => new CoverChoice.ExecutableIcon(),
+            _ => new CoverChoice.KeepCurrent(),
+        };
+        GameFormViewModel form = await Open(Existing(link: 7, cover: original), image);
+        await form.Covers.ChooseAsync(Remote("a.png"));
+
+        await form.ChooseResultAsync(Result(form, "Portal Stories"));
+
+        Assert.AreEqual(original, form.Covers.Cover);
     }
 
     [TestMethod]

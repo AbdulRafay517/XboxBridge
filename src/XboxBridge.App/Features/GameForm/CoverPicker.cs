@@ -99,8 +99,8 @@ public sealed partial class CoverPicker : ObservableObject
             return Task.CompletedTask;
         }
 
-        // Never back to the cover of the game that was linked before.
-        CoverChoice safe = _original ?? Icon;
+        // Never back to the cover of the game that was linked before, which is where an online one came from.
+        CoverChoice safe = _original is CoverChoice.LocalFile or CoverChoice.KeepCurrent ? _original : Icon;
         _fallbacks.Clear();
         _fallbacks.Push(safe);
         CoverChoice next = Cover is CoverChoice.LocalFile ? Cover
