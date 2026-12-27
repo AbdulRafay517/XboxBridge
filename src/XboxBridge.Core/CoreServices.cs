@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using XboxBridge.Core.Abstractions;
 using XboxBridge.Core.Sources.Folders;
+using XboxBridge.Core.XboxLibrary;
 
 namespace XboxBridge.Core;
 
@@ -11,5 +12,9 @@ public static class CoreServices
         .AddSingleton(provider => new FolderGameSource(
             provider.GetRequiredService<Func<IReadOnlyList<string>>>(),
             FolderGameSource.ReadFileProductName))
-        .AddSingleton<IGameSource>(provider => provider.GetRequiredService<FolderGameSource>());
+        .AddSingleton<IGameSource>(provider => provider.GetRequiredService<FolderGameSource>())
+        .AddSingleton(LibraryPaths.Default)
+        .AddSingleton<IXboxApp, XboxApp>()
+        .AddSingleton(TimeProvider.System)
+        .AddSingleton<LibraryStore>();
 }
