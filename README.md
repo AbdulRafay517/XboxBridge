@@ -123,6 +123,12 @@ Where to plug in something new:
 | A page | `App/Features/<Name>/` | Add one line to `NavigationPages.cs` |
 | Saved data | A field on `AppState` | Raise its `Version` if old files need converting |
 
+## Contributing and releases
+
+Send changes as a pull request. `main` is protected: the tests and the app build must pass, and the maintainer must approve.
+
+Versions follow [Semantic Versioning](https://semver.org): fixes raise the last number, new features the middle one, and changes that break something you rely on the first. Pushing a tag such as `v1.2.3` builds the installer and makes a draft release.
+
 ## Credits
 
 Two MIT-licensed projects showed how the Xbox app's library works:
