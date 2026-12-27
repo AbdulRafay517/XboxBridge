@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the Windows dotnet.exe from WSL. Usage: dev.sh test [class] | build | check | run
+# Runs the Windows dotnet.exe from WSL. Usage: dev.sh test [class] | build | check | run | publish [Configuration]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -18,6 +18,15 @@ run_tests() {
 
 build_app() {
     dotnet.exe build "${app[@]}"
+}
+
+# The release workflow publishes with the same settings.
+publish_app() {
+    local folder="$out\\publish"
+    rm -rf "$(wslpath "$folder")"
+    dotnet.exe publish "${app[@]}" -c "${1:-Release}" -p:PublishProfile=win-x64 \
+        -p:DebugType=none -p:DebugSymbols=false -o "$folder"
+    echo "Published to $folder"
 }
 
 case ${1:-} in
@@ -42,8 +51,9 @@ case ${1:-} in
         fi
         dotnet.exe run --no-build --project "${app[@]}"
         ;;
+    publish) publish_app "${2:-}" ;;
     *)
-        echo "usage: $0 test [class] | build | check | run" >&2
+        echo "usage: $0 test [class] | build | check | run | publish [Configuration]" >&2
         exit 2
         ;;
 esac

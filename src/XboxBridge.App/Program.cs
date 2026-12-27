@@ -17,6 +17,8 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
+        // The installer and uninstaller look for this name (AppMutex) before replacing files.
+        using var running = new Mutex(false, "XboxBridge.Running");
         string instanceKey = "XboxBridge";
         string dataFolder = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XboxBridge");

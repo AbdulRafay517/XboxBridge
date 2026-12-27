@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test tests/XboxBridge.Tests/XboxBridge.Tests.csproj -p:Platform=x64
+
+  # No package cache here: what is released is restored fresh.
+  release:
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      INNO_VERSION: 6.7.4
+      INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+    steps:
+      - name: Read the version from the tag
+        run: |
+          if ($env:TAG -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+              throw "The tag must be vMAJOR.MINOR.PATCH, such as v1.2.3."
+          }
+          "VERSION=$($env:TAG.Substring(1))" >> $env:GITHUB_ENV
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      # The same settings as `scripts/dev.sh publish`.
+      - name: Publish
+        run: >
+          dotnet publish src/XboxBridge.App/XboxBridge.App.csproj -c Release -p:Platform=x64
+          -p:PublishProfile=win-x64 -p:DebugType=none -p:DebugSymbols=false "-p:Version=$env:VERSION" -o publish
+      - name: Install Inno Setup
+        run: |
+          $tag = "is-" + $env:INNO_VERSION.Replace('.', '_')
+          $installer = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest "https://github.com/jrsoftware/issrc/releases/download/$tag/innosetup-$env:INNO_VERSION.exe" -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw "Inno Setup download does not match its SHA-256." }
+          $setup = Start-Process $installer -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$env:RUNNER_TEMP\innosetup"
+          if ($setup.ExitCode -ne 0) { throw "Inno Setup install failed: $($setup.ExitCode)" }
+      - name: Build the installer
+        run: |
+          & "$env:RUNNER_TEMP\innosetup\ISCC.exe" "/DAppVersion=$env:VERSION" "/DSourceDir=$env:GITHUB_WORKSPACE\publish" "/O$env:GITHUB_WORKSPACE\dist" installer\XboxBridge.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
+      - name: Write the SHA-256 file
+        run: |
+          $name = "XboxBridge-Setup-$env:VERSION.exe"
+          $hash = (Get-FileHash "dist\$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content "dist\$name.sha256" -Encoding ascii
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = "dist\XboxBridge-Setup-$env:VERSION.exe"
+          gh release create $env:TAG $setup "$setup.sha256" --draft --verify-tag --generate-notes --title "XboxBridge $env:VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed: $LASTEXITCODE" }
