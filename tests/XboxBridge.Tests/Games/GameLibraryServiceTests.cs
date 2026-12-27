@@ -497,6 +497,25 @@ public sealed class GameLibraryServiceTests
     }
 
     [TestMethod]
+    public async Task Edit_EntryThatAlreadyHasADuplicate_ChangesTitleAndCover()
+    {
+        await Add(Draft("Portal"));
+        LibraryEntry ours = Entry("Portal");
+        await _library.ApplyAsync(
+            document => document.Add(ours with { Id = Guid.NewGuid(), Title = "Twin" }, DateTimeOffset.UnixEpoch),
+            CancellationToken.None);
+
+        await Edit(ours.Id, Draft("Portal", new CoverChoice.ExecutableIcon()) with
+        {
+            Title = "Renamed",
+            ExecutablePath = ours.ExecutablePath.ToUpperInvariant(),
+        });
+
+        Assert.AreNotEqual(ours.ImagePath, Entry("Renamed").ImagePath);
+        Assert.IsNotNull(Entry("Twin"));
+    }
+
+    [TestMethod]
     public async Task Edit_XboxAppSavesTheSameGameOnClosing_IsRefused()
     {
         await Add(Draft("Portal"));

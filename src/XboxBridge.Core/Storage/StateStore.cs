@@ -13,12 +13,16 @@ public sealed record AppState(
     IReadOnlyList<OwnedGame> Owned,
     IReadOnlyDictionary<string, long> Links);
 
-public sealed class StateStore(string folder)
+// Tests pass their own wait, so that they need not sleep.
+public sealed class StateStore(string folder, Action<TimeSpan>? wait = null)
 {
     private const int CurrentVersion = 1;
+    private const int MoveTries = 5;
 
+    private static readonly TimeSpan MoveDelay = TimeSpan.FromMilliseconds(100);
     private static readonly AppState Empty = new(CurrentVersion, [], null, [], new Dictionary<string, long>());
 
+    private readonly Action<TimeSpan> _wait = wait ?? Thread.Sleep;
     private readonly Lock _gate = new();
     private readonly string _file = Path.Combine(folder, "state.json");
     private AppState? _state;
@@ -133,7 +137,7 @@ public sealed class StateStore(string folder)
             // Set aside below, like any other file that makes no sense.
         }
 
-        File.Move(_file, _file + ".bad", overwrite: true);
+        Move(_file, _file + ".bad");
         return Empty;
     }
 
@@ -149,12 +153,29 @@ public sealed class StateStore(string folder)
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(temp, _file, overwrite: true);
+            Move(temp, _file);
         }
         catch
         {
             File.Delete(temp);
             throw;
+        }
+    }
+
+    // Antivirus and indexers may hold the file for a moment.
+    private void Move(string source, string target)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(source, target, overwrite: true);
+                return;
+            }
+            catch (Exception e) when (attempt < MoveTries && e is IOException or UnauthorizedAccessException)
+            {
+                _wait(MoveDelay);
+            }
         }
     }
 

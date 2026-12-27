@@ -161,7 +161,8 @@ public sealed class StateStoreTests
     [TestMethod]
     public void FailedSave_KeepsTheOldState()
     {
-        StateStore store = new(_folder);
+        int waits = 0;
+        StateStore store = new(_folder, _ => waits++);
         store.Update(state => state with { Folders = [@"D:\Games"] });
         using (new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
@@ -176,9 +177,32 @@ public sealed class StateStoreTests
             }
 
             Assert.IsNotNull(error);
+            Assert.AreEqual(4, waits);
         }
 
         Assert.HasCount(1, store.Current.Folders);
+        CollectionAssert.AreEqual(new[] { _file }, Directory.GetFileSystemEntries(_folder));
+    }
+
+    [TestMethod]
+    [DataRow(FileShare.Read)] // access denied
+    [DataRow(FileShare.None)]
+    public void BrieflyLockedFile_IsSavedOnceItIsFree(FileShare share)
+    {
+        FileStream? locked = null;
+        int waits = 0;
+        StateStore store = new(_folder, _ =>
+        {
+            waits++;
+            locked?.Dispose();
+        });
+        store.Update(state => state with { Folders = [@"D:\Old"] });
+        locked = new FileStream(_file, FileMode.Open, FileAccess.Read, share);
+
+        store.Update(state => state with { Folders = [@"D:\New"] });
+
+        Assert.AreEqual(1, waits);
+        CollectionAssert.AreEqual(new[] { @"D:\New" }, new StateStore(_folder).Current.Folders.ToArray());
         CollectionAssert.AreEqual(new[] { _file }, Directory.GetFileSystemEntries(_folder));
     }
 

@@ -34,7 +34,12 @@ internal static class LibraryChanges
     {
         LibraryEntry current = entries.FirstOrDefault(entry => entry.Id == id)
             ?? throw new InvalidOperationException("The game is no longer in the Xbox library.");
-        return entries.FirstOrDefault(entry => entry.Id != id && KeyOf(entry) == KeyOf(draft)) is { } other
+        if (KeyOf(current) == KeyOf(draft))
+        {
+            return current; // an existing duplicate must stay editable
+        }
+
+        return entries.FirstOrDefault(entry => KeyOf(entry) == KeyOf(draft)) is { } other
             ? throw new DuplicateGameException(other.Title)
             : current;
     }
