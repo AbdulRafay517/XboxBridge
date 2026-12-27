@@ -2,7 +2,7 @@ using XboxBridge.Core.Abstractions;
 
 namespace XboxBridge.Core.Games;
 
-internal static class ExpectedFailure
+public static class ExpectedFailure
 {
     // A site or file that lets us down, including a timeout, but never the caller cancelling.
     public static bool Is(Exception e, CancellationToken ct) => !ct.IsCancellationRequested

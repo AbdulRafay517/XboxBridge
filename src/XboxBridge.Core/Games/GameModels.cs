@@ -32,3 +32,6 @@ public sealed class DuplicateGameException(string existingTitle)
 {
     public string ExistingTitle { get; } = existingTitle;
 }
+
+public sealed class StateReadOnlyException()
+    : Exception("A newer version of XboxBridge saved the settings, so new games could not be remembered.");

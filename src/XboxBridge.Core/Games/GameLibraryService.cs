@@ -59,8 +59,7 @@ public sealed class GameLibraryService(
     {
         if (state.IsReadOnly)
         {
-            throw new InvalidOperationException(
-                "A newer version of XboxBridge saved the settings, so new games could not be remembered.");
+            throw new StateReadOnlyException();
         }
 
         // Before saving covers: creating their folder would make the Xbox app look installed.

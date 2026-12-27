@@ -55,8 +55,19 @@ public sealed class ReviewService(
             found.Covers.Count > 0 ? new CoverChoice.Remote(found.Covers[0].Url) : new CoverChoice.ExecutableIcon());
 
         return new ReviewItem(
-            draft, StatusOf(added is not null, game.IsAmbiguous, found), found.Match, game, outcome.IsApiKeyRejected);
+            draft, StatusOf(added is not null, game, found.Match, draft.Cover), found.Match, game, outcome.IsApiKeyRejected);
     }
+
+    // Lets the list follow the library without asking the artwork sites again.
+    public static bool IsAdded(ScannedGame game, IReadOnlyList<LibraryEntry> existing) =>
+        FindAdded(game, existing, []).Entry is not null;
+
+    // With no match at all there is nothing to check, only a cover to choose.
+    public static ReviewStatus StatusOf(bool isAdded, ScannedGame game, MatchResult match, CoverChoice cover) =>
+        isAdded ? ReviewStatus.AlreadyAdded
+        : game.IsAmbiguous || (match.Best is not null && !match.IsConfident) ? ReviewStatus.CheckMatch
+        : cover is CoverChoice.ExecutableIcon ? ReviewStatus.NoCover
+        : ReviewStatus.Ready;
 
     // A plain folder scan cannot know which executable or arguments the user settled on, so any entry that starts
     // one of the game's executables counts. Our own entry comes first, because it knows its link.
@@ -83,13 +94,6 @@ public sealed class ReviewService(
             ?? paths.FirstOrDefault(path => links.ContainsKey(GameKey.For(path, game.Arguments)))
             ?? paths[0];
     }
-
-    // With no match at all there is nothing to check, only a cover to choose.
-    private static ReviewStatus StatusOf(bool isAdded, bool isAmbiguous, Found found) =>
-        isAdded ? ReviewStatus.AlreadyAdded
-        : isAmbiguous || (found.Match.Best is not null && !found.Match.IsConfident) ? ReviewStatus.CheckMatch
-        : found.Covers.Count == 0 ? ReviewStatus.NoCover
-        : ReviewStatus.Ready;
 
     // The year and edition come from the folder: product names rarely mention them.
     private static SearchTerm TermFor(ScannedGame game)

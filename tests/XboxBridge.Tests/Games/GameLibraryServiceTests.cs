@@ -299,7 +299,7 @@ public sealed class GameLibraryServiceTests
         Directory.CreateDirectory(StateFolder);
         File.WriteAllText(Path.Combine(StateFolder, "state.json"), """{"version":2}""");
 
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Add(Draft("Portal")));
+        await Assert.ThrowsExactlyAsync<StateReadOnlyException>(() => Add(Draft("Portal")));
 
         Assert.IsFalse(File.Exists(_paths.ManifestFile));
     }

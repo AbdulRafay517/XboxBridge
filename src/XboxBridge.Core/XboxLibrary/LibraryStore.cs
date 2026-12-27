@@ -108,6 +108,26 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
         }
     }
 
+    // Never in the middle of a change to the library, which closes the app itself.
+    public async Task RestartXboxAppAsync(CancellationToken ct)
+    {
+        RequireXboxApp();
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (await xbox.CloseAsync(ct).ConfigureAwait(false) is CloseResult.WouldNotClose)
+            {
+                throw new LibraryException(LibraryProblem.XboxAppWouldNotClose);
+            }
+
+            xbox.Open();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     private async Task ReplaceAsync(Action<byte[]?> check, Func<byte[]?, Replacement> build, CancellationToken ct)
     {
         RequireXboxApp();

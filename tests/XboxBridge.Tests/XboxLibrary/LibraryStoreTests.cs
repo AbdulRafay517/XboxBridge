@@ -980,6 +980,31 @@ public sealed class LibraryStoreTests
         Assert.AreEqual(0, _xbox.CloseCount);
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Restart_ClosesAndOpens_EvenIfItWasNotRunning(bool isRunning)
+    {
+        _xbox.IsRunning = isRunning;
+
+        await _store.RestartXboxAppAsync(CancellationToken.None);
+
+        Assert.AreEqual(1, _xbox.CloseCount);
+        Assert.AreEqual(1, _xbox.OpenCount);
+    }
+
+    [TestMethod]
+    public async Task Restart_WontClose_IsReported()
+    {
+        _xbox.Closes = false;
+
+        LibraryException error = await Assert.ThrowsExactlyAsync<LibraryException>(
+            () => _store.RestartXboxAppAsync(CancellationToken.None));
+
+        Assert.AreEqual(LibraryProblem.XboxAppWouldNotClose, error.Problem);
+        Assert.AreEqual(0, _xbox.OpenCount);
+    }
+
     private sealed class SettableTime : TimeProvider
     {
         public DateTimeOffset Now { get; set; }
