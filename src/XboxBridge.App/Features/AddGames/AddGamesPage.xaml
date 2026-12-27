@@ -1,0 +1,221 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="XboxBridge.App.Features.AddGames.AddGamesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:XboxBridge.App.Features.AddGames"
+    xmlns:shared="using:XboxBridge.App.Shared">
+
+    <Grid Padding="{StaticResource PagePadding}" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button
+                    AccessKey="F"
+                    AutomationProperties.Name="Add folder"
+                    Click="AddFolder_Click"
+                    IsEnabled="{x:Bind ViewModel.IsNotAdding, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="16" Glyph="&#xE8F4;" />
+                        <TextBlock Text="Add folder" />
+                    </StackPanel>
+                </Button>
+                <Button
+                    AccessKey="S"
+                    AutomationProperties.Name="Scan"
+                    Click="{x:Bind Scan_Click}"
+                    IsEnabled="{x:Bind ViewModel.CanScan, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="16" Glyph="&#xE721;" />
+                        <TextBlock Text="Scan" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+            <Button
+                HorizontalAlignment="Right"
+                AccessKey="G"
+                AutomationProperties.Name="Add a game"
+                Click="AddGame_Click"
+                IsEnabled="{x:Bind ViewModel.IsNotAdding, Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon FontSize="16" Glyph="&#xE710;" />
+                    <TextBlock Text="Add a game" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <Grid
+            Grid.Row="1"
+            ColumnSpacing="12"
+            Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center" Spacing="8">
+                <TextBlock AutomationProperties.LiveSetting="Polite" Text="{x:Bind ViewModel.ProgressText, Mode=OneWay}" />
+                <ProgressBar
+                    AutomationProperties.Name="Progress"
+                    IsIndeterminate="{x:Bind ViewModel.IsProgressUnknown, Mode=OneWay}"
+                    Maximum="{x:Bind ViewModel.ProgressMaximum, Mode=OneWay}"
+                    Visibility="{x:Bind ViewModel.CanCancel, Mode=OneWay}"
+                    Value="{x:Bind ViewModel.ProgressDone, Mode=OneWay}" />
+            </StackPanel>
+            <Button
+                Grid.Column="1"
+                AccessKey="C"
+                Click="{x:Bind ViewModel.Cancel}"
+                Content="Cancel"
+                Visibility="{x:Bind ViewModel.CanCancel, Mode=OneWay}" />
+        </Grid>
+
+        <ListView
+            x:Name="GameList"
+            Grid.Row="2"
+            Margin="-4,0"
+            AutomationProperties.Name="Games found"
+            ContainerContentChanging="GameList_ContainerContentChanging"
+            IsItemClickEnabled="True"
+            ItemClick="GameList_ItemClick"
+            ItemsSource="{x:Bind ViewModel.Rows}"
+            SelectionMode="None"
+            TabFocusNavigation="Local">
+            <!-- The message and the folders scroll with the games, so a small window keeps room for the list. -->
+            <ListView.Header>
+                <StackPanel Padding="4,0,4,12" Spacing="4">
+                    <Grid x:Name="MessageGrid" />
+                    <shared:XboxAppMissingBar />
+                    <shared:FolderListView IsEnabled="{x:Bind ViewModel.IsNotAdding, Mode=OneWay}" />
+                    <StackPanel
+                        MaxWidth="420"
+                        Margin="0,48,0,24"
+                        Spacing="8"
+                        Visibility="{x:Bind local:AddGamesPage.VisibleUnless(ViewModel.HasRows, ViewModel.IsBusy), Mode=OneWay}">
+                        <FontIcon
+                            AutomationProperties.AccessibilityView="Raw"
+                            FontSize="40"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Glyph="&#xE7FC;" />
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            Style="{StaticResource SubtitleTextBlockStyle}"
+                            Text="No games here yet" />
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="{x:Bind local:AddGamesPage.EmptyText(ViewModel.Folders.HasAny), Mode=OneWay}"
+                            TextAlignment="Center"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+            </ListView.Header>
+            <ListView.ItemContainerStyle>
+                <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Margin" Value="0,0,0,4" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="local:GameRow">
+                    <Grid
+                        Padding="16,12"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        ColumnSpacing="12"
+                        CornerRadius="{StaticResource ControlCornerRadius}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="3*" />
+                            <ColumnDefinition Width="2*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <!-- The row itself is the tab stop, and Space ticks it. -->
+                        <CheckBox
+                            MinWidth="0"
+                            AutomationProperties.Name="{x:Bind local:AddGamesPage.SelectName(Title), Mode=OneWay}"
+                            IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
+                            IsEnabled="{x:Bind CanChange, Mode=OneWay}"
+                            IsTabStop="False" />
+                        <shared:CoverImage
+                            Grid.Column="1"
+                            Width="56"
+                            Height="56"
+                            IsPending="{x:Bind IsLookingUp, Mode=OneWay}"
+                            Request="{x:Bind Image, Mode=OneWay}" />
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                            <TextBlock
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Text="{x:Bind Title, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="NoWrap"
+                                ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}" />
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind Executable, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="NoWrap"
+                                ToolTipService.ToolTip="{x:Bind Executable, Mode=OneWay}" />
+                        </StackPanel>
+                        <Grid
+                            Grid.Column="3"
+                            VerticalAlignment="Center"
+                            ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                VerticalAlignment="Top"
+                                AutomationProperties.AccessibilityView="Raw"
+                                FontSize="16"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="{x:Bind local:AddGamesPage.StatusGlyph(Status, IsLookingUp), Mode=OneWay}" />
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind StatusText, Mode=OneWay}" />
+                                <TextBlock
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    MaxLines="2"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{x:Bind StatusReason, Mode=OneWay}"
+                                    TextTrimming="CharacterEllipsis"
+                                    ToolTipService.ToolTip="{x:Bind StatusReason, Mode=OneWay}"
+                                    Visibility="{x:Bind local:AddGamesPage.VisibleIfText(StatusReason), Mode=OneWay}" />
+                            </StackPanel>
+                        </Grid>
+                        <!-- A game that is already in the library is edited in My games. -->
+                        <Button
+                            Grid.Column="4"
+                            AutomationProperties.Name="{x:Bind local:AddGamesPage.EditName(Title), Mode=OneWay}"
+                            Click="Edit_Click"
+                            Content="Edit"
+                            IsEnabled="{x:Bind CanChange, Mode=OneWay}"
+                            Tag="{x:Bind}" />
+                    </Grid>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <Grid Grid.Row="3" Visibility="{x:Bind ViewModel.HasRows, Mode=OneWay}">
+            <TextBlock
+                VerticalAlignment="Center"
+                AutomationProperties.LiveSetting="Polite"
+                Text="{x:Bind ViewModel.SelectedText, Mode=OneWay}" />
+            <Button
+                HorizontalAlignment="Right"
+                AccessKey="A"
+                Click="AddToXbox_Click"
+                Content="Add to Xbox app"
+                IsEnabled="{x:Bind ViewModel.CanAdd, Mode=OneWay}"
+                Style="{StaticResource AccentButtonStyle}" />
+        </Grid>
+    </Grid>
+</Page>

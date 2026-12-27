@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="XboxBridge.App.Features.Settings.RestorePreviewView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:shared="using:XboxBridge.App.Shared"
+    IsTabStop="False">
+
+    <!-- The dialog scrolls when the lists are long. -->
+    <StackPanel Spacing="16">
+        <TextBlock Text="{x:Bind Introduction}" TextWrapping="Wrap" />
+        <StackPanel Spacing="4">
+            <TextBlock
+                AutomationProperties.HeadingLevel="Level2"
+                Style="{StaticResource BodyStrongTextBlockStyle}"
+                Text="Coming back" />
+            <ItemsControl
+                AutomationProperties.Name="Coming back"
+                IsTabStop="False"
+                ItemsSource="{x:Bind ComingBack}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                        <TextBlock Text="{x:Bind}" TextWrapping="Wrap" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+        <StackPanel Spacing="4">
+            <TextBlock
+                AutomationProperties.HeadingLevel="Level2"
+                Style="{StaticResource BodyStrongTextBlockStyle}"
+                Text="Disappearing" />
+            <ItemsControl
+                AutomationProperties.Name="Disappearing"
+                IsTabStop="False"
+                ItemsSource="{x:Bind Disappearing}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                        <TextBlock Text="{x:Bind}" TextWrapping="Wrap" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+        <TextBlock Text="{x:Bind shared:XboxAppNotes.BeforeChange}" TextWrapping="Wrap" />
+    </StackPanel>
+</UserControl>

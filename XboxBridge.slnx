@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/XboxBridge.App/XboxBridge.App.csproj" />
+    <Project Path="src/XboxBridge.Core/XboxBridge.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/XboxBridge.Tests/XboxBridge.Tests.csproj" />
+  </Folder>
+</Solution>

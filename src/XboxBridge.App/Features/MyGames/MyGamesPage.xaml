@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="XboxBridge.App.Features.MyGames.MyGamesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:XboxBridge.App.Features.MyGames"
+    xmlns:shared="using:XboxBridge.App.Shared">
+
+    <Grid Padding="{StaticResource PagePadding}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Margin="0,0,0,12" ColumnSpacing="12" Visibility="{x:Bind ViewModel.HasTools, Mode=OneWay}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <AutoSuggestBox
+                MaxWidth="360"
+                HorizontalAlignment="Stretch"
+                AccessKey="F"
+                AutomationProperties.Name="Filter by title"
+                PlaceholderText="Filter by title"
+                QueryIcon="Find"
+                Text="{x:Bind ViewModel.Filter, Mode=TwoWay}"
+                Visibility="{x:Bind ViewModel.HasFilter, Mode=OneWay}" />
+            <Button
+                Grid.Column="1"
+                AccessKey="U"
+                Click="UpdatePictures_Click"
+                Content="Update pictures"
+                IsEnabled="{x:Bind ViewModel.CanUpdatePictures, Mode=OneWay}"
+                ToolTipService.ToolTip="Make the pictures of your added games again"
+                Visibility="{x:Bind ViewModel.HasOurs, Mode=OneWay}" />
+        </Grid>
+
+        <StackPanel
+            Grid.Row="1"
+            Margin="0,0,0,12"
+            Spacing="8"
+            Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay}">
+            <TextBlock AutomationProperties.LiveSetting="Polite" Text="{x:Bind ViewModel.ProgressText, Mode=OneWay}" />
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ProgressBar
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="Progress"
+                    IsIndeterminate="{x:Bind ViewModel.Pictures.IsProgressUnknown, Mode=OneWay}"
+                    Maximum="{x:Bind ViewModel.Pictures.Maximum, Mode=OneWay}"
+                    Value="{x:Bind ViewModel.Pictures.Done, Mode=OneWay}" />
+                <Button
+                    Grid.Column="1"
+                    AccessKey="C"
+                    Click="{x:Bind ViewModel.Pictures.Cancel}"
+                    Content="Cancel"
+                    Visibility="{x:Bind ViewModel.Pictures.CanCancel, Mode=OneWay}" />
+            </Grid>
+        </StackPanel>
+
+        <ListView
+            x:Name="GameList"
+            Grid.Row="2"
+            Margin="-4,0"
+            AutomationProperties.Name="My games"
+            ItemsSource="{x:Bind ViewModel.Rows}"
+            SelectionMode="None"
+            TabFocusNavigation="Local">
+            <!-- Scrolls with the games, so a small window keeps room for the list. -->
+            <ListView.Header>
+                <StackPanel Padding="4,0,4,12" Spacing="4">
+                    <Grid x:Name="MessageGrid" />
+                    <shared:XboxAppMissingBar />
+                    <InfoBar
+                        x:Name="PictureHint"
+                        CloseButtonClick="PictureHint_CloseButtonClick"
+                        IsOpen="{x:Bind ViewModel.HasPictureHint, Mode=OneWay}"
+                        Message="Home can show wide art for your games, while the Library keeps their covers. Update their pictures to see it."
+                        Severity="Informational">
+                        <InfoBar.ActionButton>
+                            <Button
+                                AutomationProperties.Name="Update pictures now"
+                                Click="UpdatePictures_Click"
+                                Content="Update pictures" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
+                    <InfoBar
+                        IsClosable="False"
+                        IsOpen="{x:Bind ViewModel.IsStateReadOnly, Mode=OneWay}"
+                        Message="A newer version of XboxBridge saved your settings, so this version can't tell which games it added, and can't change them. Install the newest version."
+                        Severity="Warning" />
+                    <StackPanel
+                        MaxWidth="420"
+                        Margin="0,48,0,24"
+                        Spacing="8"
+                        Visibility="{x:Bind ViewModel.HasProblem, Mode=OneWay}">
+                        <FontIcon
+                            AutomationProperties.AccessibilityView="Raw"
+                            FontSize="40"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Glyph="&#xE7BA;" />
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            Style="{StaticResource SubtitleTextBlockStyle}"
+                            Text="Your games can't be shown" />
+                        <TextBlock
+                            AutomationProperties.LiveSetting="Polite"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="{x:Bind ViewModel.ProblemText, Mode=OneWay}"
+                            TextAlignment="Center"
+                            TextWrapping="Wrap" />
+                        <Button
+                            HorizontalAlignment="Center"
+                            AccessKey="T"
+                            Click="TryAgain_Click"
+                            Content="Try again" />
+                        <HyperlinkButton
+                            HorizontalAlignment="Center"
+                            Click="Releases_Click"
+                            Content="Get the newest version"
+                            Visibility="{x:Bind ViewModel.NeedsUpdate, Mode=OneWay}" />
+                    </StackPanel>
+                    <StackPanel
+                        MaxWidth="420"
+                        Margin="0,48,0,24"
+                        Spacing="8"
+                        Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay}">
+                        <FontIcon
+                            AutomationProperties.AccessibilityView="Raw"
+                            FontSize="40"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Glyph="&#xE7FC;" />
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            Style="{StaticResource SubtitleTextBlockStyle}"
+                            Text="No added games yet" />
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="Games you add to the Xbox app will appear here. Start on the Add games page."
+                            TextAlignment="Center"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                    <TextBlock
+                        Margin="0,24"
+                        HorizontalAlignment="Center"
+                        AutomationProperties.LiveSetting="Polite"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="No game has this in its title."
+                        Visibility="{x:Bind ViewModel.HasNoMatches, Mode=OneWay}" />
+                </StackPanel>
+            </ListView.Header>
+            <ListView.ItemContainerStyle>
+                <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Margin" Value="0,0,0,4" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="local:MyGameRow">
+                    <Grid
+                        Padding="16,12"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        ColumnSpacing="12"
+                        CornerRadius="{StaticResource ControlCornerRadius}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <shared:CoverImage
+                            Width="56"
+                            Height="56"
+                            Request="{x:Bind Image}" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Text="{x:Bind Title}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="NoWrap"
+                                ToolTipService.ToolTip="{x:Bind Title}" />
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind ExecutablePath}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="NoWrap"
+                                ToolTipService.ToolTip="{x:Bind ExecutablePath}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                            <StackPanel
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                ToolTipService.ToolTip="The program is no longer at this place"
+                                Visibility="{x:Bind IsMissing}">
+                                <FontIcon
+                                    AutomationProperties.AccessibilityView="Raw"
+                                    FontSize="16"
+                                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                    Glyph="&#xE7BA;" />
+                                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="Missing" />
+                            </StackPanel>
+                            <TextBlock
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="Added in the Xbox app"
+                                Visibility="{x:Bind IsTheirs}" />
+                        </StackPanel>
+                        <StackPanel
+                            Grid.Column="3"
+                            VerticalAlignment="Center"
+                            Orientation="Horizontal"
+                            Spacing="8"
+                            Visibility="{x:Bind IsOurs}">
+                            <Button
+                                AutomationProperties.Name="{x:Bind local:MyGamesPage.EditName(Title)}"
+                                Click="Edit_Click"
+                                Content="Edit"
+                                IsEnabled="{x:Bind CanChange, Mode=OneWay}"
+                                Tag="{x:Bind}" />
+                            <Button
+                                AutomationProperties.Name="{x:Bind local:MyGamesPage.RemoveName(Title)}"
+                                Click="Remove_Click"
+                                Content="Remove"
+                                IsEnabled="{x:Bind CanChange, Mode=OneWay}"
+                                Tag="{x:Bind}" />
+                        </StackPanel>
+                    </Grid>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+    </Grid>
+</Page>
