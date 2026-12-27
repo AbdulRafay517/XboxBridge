@@ -2,7 +2,7 @@
 
 XboxBridge puts your own PC games into the Xbox app on Windows, with proper names and covers. It is for games that no launcher knows about: standalone installs and old games. Games you add also show in Xbox mode.
 
-![The Add games page, listing four games found in a folder](docs/images/add-games.png)
+![The Add games page, listing the games found in a folder](docs/images/add-games.png)
 
 ## What you need
 
@@ -47,7 +47,7 @@ The Xbox app closes and reopens. Finish any game you are playing first.
 
 ### Add one game by hand
 
-Choose **Add a game**. Pick the game's program (`.exe`) and give it a title. You can search SteamGridDB to link it to the right game, or use your own image.
+Choose **Add a game**. Pick the game's program (`.exe`) and give it a title. You can search SteamGridDB to link it to the right game, or use your own image. Linking needs the free key. Without it, you still get Steam results and can use your own images.
 
 ![The game form, with the program, title, cover and a preview](docs/images/form.png)
 
@@ -83,7 +83,7 @@ Restart the Xbox app. Your games are safe. Use **Restart** in XboxBridge's **Set
 
 - To find covers, XboxBridge sends game names to SteamGridDB and Steam, and downloads the pictures.
 - XboxBridge has no account and no tracking of its own. Windows components it uses follow your Windows privacy settings.
-- Your API key is encrypted for your Windows user and stays on your PC.
+- Your API key is stored on your PC, encrypted for your Windows user. It is sent only to SteamGridDB.
 - Settings, backups and logs are in `%LOCALAPPDATA%\XboxBridge`. Logs can contain folder and game names, so check them before you share them.
 
 ## Uninstall

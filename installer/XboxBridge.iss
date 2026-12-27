@@ -51,6 +51,14 @@ Type: files; Name: "{app}\*.dll"; Check: IsOwnFolder
 Type: files; Name: "{app}\*.winmd"; Check: IsOwnFolder
 Type: files; Name: "{app}\*.pri"; Check: IsOwnFolder
 Type: files; Name: "{app}\*.json"; Check: IsOwnFolder
+Type: files; Name: "{app}\*.xbf"; Check: IsOwnFolder
+; Language folders such as en-us. The uninstaller's own unins* files have no hyphen.
+Type: filesandordirs; Name: "{app}\*-*"; Check: IsOwnFolder
+Type: filesandordirs; Name: "{app}\Assets"; Check: IsOwnFolder
+Type: filesandordirs; Name: "{app}\Features"; Check: IsOwnFolder
+Type: filesandordirs; Name: "{app}\Microsoft.UI.Xaml"; Check: IsOwnFolder
+Type: filesandordirs; Name: "{app}\Shared"; Check: IsOwnFolder
+Type: filesandordirs; Name: "{app}\Shell"; Check: IsOwnFolder
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -69,4 +77,22 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 function IsOwnFolder: Boolean;
 begin
   Result := CompareText(ExpandConstant('{app}'), ExpandConstant('{localappdata}\Programs\{#AppName}')) = 0;
+end;
+
+// [InstallDelete] cannot leave files out, and *.exe there would take the uninstaller with it.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Found: TFindRec;
+begin
+  if (CurStep <> ssInstall) or not IsOwnFolder then
+    exit;
+  if FindFirst(ExpandConstant('{app}\*.exe'), Found) then
+  try
+    repeat
+      if Pos('unins', Lowercase(Found.Name)) <> 1 then
+        DeleteFile(ExpandConstant('{app}\') + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
 end;
