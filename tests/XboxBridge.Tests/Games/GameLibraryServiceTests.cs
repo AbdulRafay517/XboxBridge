@@ -102,7 +102,7 @@ public sealed class GameLibraryServiceTests
             imagesAtClose = Images();
             ownedAtClose = new StateStore(StateFolder).Current.Owned.Count;
         };
-        List<int> progress = [];
+        List<AddProgress> progress = [];
 
         AddResult result = await _service.AddAsync(
             [Draft("Portal", link: 7), Draft("Doom")], new SyncProgress(progress), CancellationToken.None);
@@ -117,7 +117,7 @@ public sealed class GameLibraryServiceTests
         Assert.HasCount(2, imagesAtClose);
         Assert.AreEqual(2, ownedAtClose);
         Assert.AreEqual(7, _state.Current.Links[GameKey.For(portal.ExecutablePath, "")]);
-        CollectionAssert.AreEquivalent(new[] { 1, 2 }, progress);
+        CollectionAssert.AreEquivalent(new[] { new AddProgress(1, 2), new AddProgress(2, 2) }, progress);
     }
 
     [TestMethod]
@@ -714,14 +714,14 @@ public sealed class GameLibraryServiceTests
         Assert.IsTrue(File.Exists(game.Entry.ImagePath));
     }
 
-    private sealed class CallbackProgress(Action onReport) : IProgress<int>
+    private sealed class CallbackProgress(Action onReport) : IProgress<AddProgress>
     {
-        public void Report(int value) => onReport();
+        public void Report(AddProgress value) => onReport();
     }
 
-    private sealed class SyncProgress(List<int> reports) : IProgress<int>
+    private sealed class SyncProgress(List<AddProgress> reports) : IProgress<AddProgress>
     {
-        public void Report(int value)
+        public void Report(AddProgress value)
         {
             lock (reports)
             {

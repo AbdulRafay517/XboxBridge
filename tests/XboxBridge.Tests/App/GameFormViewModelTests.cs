@@ -29,6 +29,7 @@ public sealed class GameFormViewModelTests
     private readonly string _exe;
     private string? _key = "test-key-123";
     private HttpStatusCode _status = HttpStatusCode.OK;
+    private string _failing = "nothing";
 
     public GameFormViewModelTests()
     {
@@ -56,7 +57,7 @@ public sealed class GameFormViewModelTests
             _ when path.Contains("/games/id/") => "null",
             _ => "[]",
         };
-        return FakeHttp.Json($$"""{"success":true,"data":{{data}}}""", _status);
+        return FakeHttp.Json($$"""{"success":true,"data":{{data}}}""", url.AbsolutePath.EndsWith(_failing) ? HttpStatusCode.InternalServerError : _status);
     }
 
     private string AddFile(string name, byte[]? content = null)
@@ -69,9 +70,17 @@ public sealed class GameFormViewModelTests
 
     private async Task<GameFormViewModel> Open(GameDraft? existing = null, string? currentImage = null)
     {
+        GameFormViewModel form = Create();
+        form.Open(existing, [], currentImage);
+        await form.LoadAsync();
+        return form;
+    }
+
+    private GameFormViewModel Create()
+    {
         SteamGridDbProvider steamGridDb = new(new HttpClient(_http), () => _key);
         CoverStore covers = new(_paths, _downloads, NullLogger<CoverStore>.Instance);
-        GameFormViewModel form = new(
+        return new GameFormViewModel(
             new ArtFinder([steamGridDb, _steam], steamGridDb, () => _key, NullLogger<ArtFinder>.Instance),
             new FolderGameSource(() => [], _ => null),
             covers,
@@ -82,8 +91,13 @@ public sealed class GameFormViewModelTests
                 TimeProvider.System,
                 NullLogger<GameLibraryService>.Instance),
             NullLogger<GameFormViewModel>.Instance);
-        form.Open(existing, [], currentImage);
-        await form.LoadAsync();
+    }
+
+    private async Task<GameFormViewModel> OpenLinkedToPortal()
+    {
+        GameFormViewModel form = await Open();
+        await form.ChooseExecutableAsync(_exe);
+        await form.ChooseResultAsync(Result(form, "Portal"));
         return form;
     }
 
@@ -285,7 +299,7 @@ public sealed class GameFormViewModelTests
 
         Assert.AreEqual("My Portal", form.Title);
         Assert.AreEqual("Portal", form.SelectedResult.Title);
-        Assert.AreEqual(Remote("b.png"), form.SelectedTile?.Choice);
+        Assert.AreEqual(Remote("b.png"), form.Covers.SelectedTile?.Choice);
         Assert.AreEqual(Existing(link: 7, cover: Remote("b.png")), await form.SaveAsync());
     }
 
@@ -301,13 +315,21 @@ public sealed class GameFormViewModelTests
     }
 
     [TestMethod]
+    public async Task Edit_IconTile_ShowsThisProgramsIcon()
+    {
+        GameFormViewModel form = await Open(Existing());
+
+        Assert.AreEqual(_exe, form.Covers.SelectedTile?.Image?.ExecutablePath);
+    }
+
+    [TestMethod]
     public async Task Edit_CurrentCoverFile_IsShown()
     {
         byte[] image = [1, 2, 3];
         GameFormViewModel form = await Open(Existing(cover: new CoverChoice.KeepCurrent()), AddFile("current.png", image));
 
-        CollectionAssert.AreEqual(image, form.Preview);
-        Assert.AreEqual("Current cover", form.SelectedTile?.Name);
+        CollectionAssert.AreEqual(image, form.Covers.Preview);
+        Assert.AreEqual("Current cover", form.Covers.SelectedTile?.Name);
     }
 
     [TestMethod]
@@ -316,22 +338,22 @@ public sealed class GameFormViewModelTests
         GameFormViewModel form = await Open();
         await form.ChooseExecutableAsync(_exe);
         await form.ChooseResultAsync(Result(form, "Portal"));
-        await form.ChooseCoverAsync(Remote("b.png"));
-        Assert.IsTrue(form.HasWideArt);
+        await form.Covers.ChooseAsync(Remote("b.png"));
+        Assert.IsTrue(form.Covers.HasWideArt);
 
-        await form.ChooseStyleAsync(isWide: true);
+        await form.Covers.ChooseStyleAsync(isWide: true);
         Assert.AreEqual(
-            new CoverChoice.WideArt(new Uri(Images + "wide.png"), new Uri(Images + "logo.png")), form.Cover);
+            new CoverChoice.WideArt(new Uri(Images + "wide.png"), new Uri(Images + "logo.png")), form.Covers.Cover);
 
-        await form.ChooseStyleAsync(isWide: false);
-        Assert.AreEqual(Remote("b.png"), form.Cover);
+        await form.Covers.ChooseStyleAsync(isWide: false);
+        Assert.AreEqual(Remote("b.png"), form.Covers.Cover);
 
-        await form.ChooseStyleAsync(isWide: true);
+        await form.Covers.ChooseStyleAsync(isWide: true);
         await form.ChooseResultAsync(Result(form, "Portal Stories"));
-        Assert.IsFalse(form.HasWideArt);
-        Assert.IsFalse(form.IsWide);
-        Assert.AreEqual(new CoverChoice.ExecutableIcon(), form.Cover);
-        Assert.Contains("no covers", form.CoverNote);
+        Assert.IsFalse(form.Covers.HasWideArt);
+        Assert.IsFalse(form.Covers.IsWide);
+        Assert.AreEqual(new CoverChoice.ExecutableIcon(), form.Covers.Cover);
+        Assert.Contains("no covers", form.Covers.Note);
     }
 
     [TestMethod]
@@ -340,14 +362,140 @@ public sealed class GameFormViewModelTests
         GameFormViewModel form = await Open();
         await form.ChooseExecutableAsync(_exe);
         await form.ChooseResultAsync(Result(form, "Portal"));
-        byte[]? before = form.Preview;
+        byte[]? before = form.Covers.Preview;
 
-        await form.ChooseOwnImageAsync(AddFile("broken.png", [1, 2, 3]));
+        await form.Covers.ChooseOwnImageAsync(AddFile("broken.png", [1, 2, 3]));
 
         Assert.AreEqual(NoticeKind.Error, form.Message?.Kind);
-        Assert.AreEqual(Remote("a.png"), form.Cover);
-        Assert.AreSame(before, form.Preview);
-        Assert.IsFalse(form.Tiles.Any(tile => tile.Choice is CoverChoice.LocalFile));
+        Assert.AreEqual(Remote("a.png"), form.Covers.Cover);
+        CollectionAssert.AreEqual(before, form.Covers.Preview);
+        Assert.IsFalse(form.Covers.Tiles.Any(tile => tile.Choice is CoverChoice.LocalFile));
+    }
+
+    [TestMethod]
+    public async Task Saving_WaitsForThePreview()
+    {
+        GameFormViewModel form = await OpenLinkedToPortal();
+        _downloads.Endless.Add(new Uri(Images + "b.png"));
+
+        Task choosing = form.Covers.ChooseAsync(Remote("b.png"));
+
+        Assert.IsTrue(form.Covers.IsPreviewLoading);
+        Assert.IsFalse(form.CanSave);
+        Assert.IsNull(await form.SaveAsync());
+
+        await form.Covers.ChooseAsync(Remote("a.png"));
+        await choosing;
+        Assert.IsTrue(form.CanSave);
+    }
+
+    [TestMethod]
+    public async Task BadOwnImage_ReturnsToTheChoiceBeforeIt_EvenIfThatWasStillLoading()
+    {
+        GameFormViewModel form = await OpenLinkedToPortal();
+        Uri slow = new(Images + "b.png");
+        _downloads.Endless.Add(slow);
+        Task choosing = form.Covers.ChooseAsync(Remote("b.png"));
+        _downloads.Endless.Remove(slow);
+
+        await form.Covers.ChooseOwnImageAsync(AddFile("broken.png", [1, 2, 3]));
+        await choosing;
+
+        Assert.AreEqual(Remote("b.png"), form.Covers.Cover);
+        Assert.AreEqual(Remote("b.png"), form.Covers.SelectedTile?.Choice);
+        Assert.AreEqual(NoticeKind.Error, form.Message?.Kind);
+        Assert.IsTrue(form.CanSave);
+    }
+
+    [TestMethod]
+    public async Task SeveralBadChoices_ReturnToTheLastGoodOne()
+    {
+        GameFormViewModel form = await OpenLinkedToPortal();
+        Uri broken = new(Images + "b.png");
+        _downloads.Endless.Add(broken);
+        Task choosing = form.Covers.ChooseAsync(Remote("b.png"));
+        _downloads.Endless.Remove(broken);
+        _downloads.Failures[broken] = new HttpRequestException("404");
+
+        await form.Covers.ChooseOwnImageAsync(AddFile("broken.png", [1, 2, 3]));
+        await choosing;
+
+        Assert.AreEqual(Remote("a.png"), form.Covers.Cover);
+        Assert.IsTrue(form.CanSave);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task NewLink_WhoseCoversFail_DropsThePreviousGamesCover(bool isWide)
+    {
+        _failing = "/grids/game/8";
+        GameFormViewModel form = await OpenLinkedToPortal();
+        await form.Covers.ChooseStyleAsync(isWide);
+
+        await form.ChooseResultAsync(Result(form, "Portal Stories"));
+
+        Assert.AreEqual(new CoverChoice.ExecutableIcon(), form.Covers.Cover);
+        Assert.IsFalse(form.Covers.HasWideArt);
+        Assert.AreNotEqual("", form.Covers.Note);
+    }
+
+    [TestMethod]
+    public async Task Edit_NewLinkWhoseCoversFail_GoesBackToTheOriginalCover()
+    {
+        _failing = "/grids/game/8";
+        GameFormViewModel form = await Open(Existing(link: 7, cover: Remote("b.png")));
+        await form.Covers.ChooseAsync(Remote("a.png"));
+
+        await form.ChooseResultAsync(Result(form, "Portal Stories"));
+
+        Assert.AreEqual(Remote("b.png"), form.Covers.Cover);
+    }
+
+    [TestMethod]
+    public async Task NewLink_WhoseFirstCoverIsBroken_DoesNotReturnToThePreviousGame()
+    {
+        GameFormViewModel form = await Open();
+        await form.ChooseExecutableAsync(_exe);
+        await form.TypeSearchAsync("x");
+        await form.ChooseResultAsync(Result(form, "Portal"));
+        await form.Covers.ChooseAsync(Remote("b.png"));
+        await form.ChooseResultAsync(Result(form, "Portal Stories"));
+        _downloads.Failures[new Uri(Images + "a.png")] = new HttpRequestException("404");
+
+        await form.ChooseResultAsync(Result(form, "Portal"));
+
+        Assert.AreEqual(new CoverChoice.ExecutableIcon(), form.Covers.Cover);
+        Assert.AreEqual(NoticeKind.Error, form.Message?.Kind);
+    }
+
+    [TestMethod]
+    public async Task WideArt_FromAnUnlinkedGame_CannotBeChosenAgain()
+    {
+        GameFormViewModel form = await OpenLinkedToPortal();
+        await form.Covers.ChooseStyleAsync(isWide: true);
+        await form.ChooseResultAsync(Result(form, "Not linked"));
+        Assert.IsTrue(form.Covers.IsWide);
+
+        await form.Covers.ChooseStyleAsync(isWide: false);
+        await form.Covers.ChooseStyleAsync(isWide: true);
+
+        Assert.IsFalse(form.Covers.HasWideArt);
+        Assert.IsFalse(form.Covers.IsWide);
+    }
+
+    [TestMethod]
+    public async Task ClosedForm_LooksNothingUp()
+    {
+        GameFormViewModel form = Create();
+        form.Open(Existing(link: 7, cover: Remote("b.png")), [], null);
+        form.Close();
+
+        await form.LoadAsync();
+        await form.TypeSearchAsync("portal");
+
+        Assert.IsEmpty(_http.Requests);
+        Assert.AreEqual(0, _downloads.Count);
     }
 
     [TestMethod]
@@ -357,11 +505,11 @@ public sealed class GameFormViewModelTests
         GameFormViewModel form = await Open();
         await form.ChooseExecutableAsync(_exe);
 
-        await form.ChooseOwnImageAsync(((CoverChoice.LocalFile)own).Path);
+        await form.Covers.ChooseOwnImageAsync(((CoverChoice.LocalFile)own).Path);
         await form.ChooseResultAsync(Result(form, "Portal"));
 
-        Assert.AreEqual(own, form.Cover);
-        Assert.AreEqual("Your image", form.SelectedTile?.Name);
+        Assert.AreEqual(own, form.Covers.Cover);
+        Assert.AreEqual("Your image", form.Covers.SelectedTile?.Name);
     }
 
     [TestMethod]

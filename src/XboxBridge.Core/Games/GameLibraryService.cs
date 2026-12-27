@@ -28,7 +28,7 @@ public sealed class GameLibraryService(
     public void SaveLink(GameDraft draft) => state.Update(current => WithLink(current, draft));
 
     public async Task<AddResult> AddAsync(
-        IReadOnlyList<GameDraft> drafts, IProgress<int>? progress, CancellationToken ct)
+        IReadOnlyList<GameDraft> drafts, IProgress<AddProgress>? progress, CancellationToken ct)
     {
         foreach (GameDraft draft in drafts)
         {
@@ -55,7 +55,7 @@ public sealed class GameLibraryService(
     public Task RemoveAsync(Guid id, CancellationToken ct) => RunAsync(() => RemoveOursAsync(id, ct), ct);
 
     private async Task<AddResult> AddNewAsync(
-        GameDraft[] drafts, IProgress<int>? progress, CancellationToken ct)
+        GameDraft[] drafts, IProgress<AddProgress>? progress, CancellationToken ct)
     {
         if (state.IsReadOnly)
         {

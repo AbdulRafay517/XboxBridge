@@ -20,9 +20,13 @@ public sealed partial class GameFormDialog : ContentDialog
 
     // What the dialog itself needs around the content: its padding and a little space to the window's edge.
     private const double AroundWidth = 80;
-    private const double AroundHeight = 210;
+    private const double AroundHeight = 166;
+
+    // Centred in the window, so staying below the title bar costs the same space at the bottom.
+    private const double TitleBars = 2 * 52;
 
     private readonly LatestOnly _previews = new();
+    private FrameworkElement? _frame;
     private GameDraft? _saved;
     private bool _opensSettings;
 
@@ -67,10 +71,18 @@ public sealed partial class GameFormDialog : ContentDialog
 
     public static Visibility VisibleUnless(bool value) => value ? Visibility.Collapsed : Visibility.Visible;
 
+    protected override void OnApplyTemplate()
+    {
+        base.OnApplyTemplate();
+        _frame = GetTemplateChild("BackgroundElement") as FrameworkElement;
+        Fit();
+    }
+
     private async void Dialog_Opened(ContentDialog sender, ContentDialogOpenedEventArgs args)
     {
         XamlRoot.Changed += XamlRoot_Changed;
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+        ViewModel.Covers.PropertyChanged += Covers_PropertyChanged;
         await ViewModel.LoadAsync();
     }
 
@@ -78,6 +90,7 @@ public sealed partial class GameFormDialog : ContentDialog
     {
         XamlRoot.Changed -= XamlRoot_Changed;
         ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
+        ViewModel.Covers.PropertyChanged -= Covers_PropertyChanged;
         ViewModel.Close();
         _previews.Cancel();
     }
@@ -87,7 +100,13 @@ public sealed partial class GameFormDialog : ContentDialog
     private void Fit()
     {
         Root.Width = Math.Clamp(XamlRoot.Size.Width - AroundWidth, 0, MostWidth);
-        Root.Height = Math.Clamp(XamlRoot.Size.Height - AroundHeight, 0, MostHeight);
+        double height = Math.Max(XamlRoot.Size.Height - TitleBars, 0);
+        Root.Height = Math.Clamp(height - AroundHeight, 0, MostHeight);
+        if (_frame is not null)
+        {
+            _frame.MaxHeight = height; // larger text makes the title and buttons taller than expected
+        }
+
         bool hasTwoColumns = Root.Width >= TwoColumnsFrom;
         SecondColumn.Width = hasTwoColumns ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         Columns.ColumnSpacing = hasTwoColumns ? 32 : 0;
@@ -95,7 +114,7 @@ public sealed partial class GameFormDialog : ContentDialog
         Grid.SetRow(CoverPart, hasTwoColumns ? 0 : 1);
     }
 
-    private async void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
         {
@@ -105,9 +124,14 @@ public sealed partial class GameFormDialog : ContentDialog
             case nameof(ViewModel.Message):
                 ShowMessage(ViewModel.Message);
                 break;
-            case nameof(ViewModel.Preview) when ViewModel.Preview is { } preview:
-                await ShowPreviewAsync(preview);
-                break;
+        }
+    }
+
+    private async void Covers_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(CoverPicker.Preview) && ViewModel.Covers.Preview is { } preview)
+        {
+            await ShowPreviewAsync(preview);
         }
     }
 
@@ -186,6 +210,10 @@ public sealed partial class GameFormDialog : ContentDialog
         }
     }
 
+    private void Search_GotFocus(object sender, RoutedEventArgs e) => DefaultButton = ContentDialogButton.None;
+
+    private void Search_LostFocus(object sender, RoutedEventArgs e) => DefaultButton = ContentDialogButton.Primary;
+
     private async void Search_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args) =>
         await ViewModel.SearchNowAsync();
 
@@ -198,15 +226,15 @@ public sealed partial class GameFormDialog : ContentDialog
         }
     }
 
-    private async void CoverStyle_Checked(object sender, RoutedEventArgs e) => await ViewModel.ChooseStyleAsync(isWide: false);
+    private async void CoverStyle_Checked(object sender, RoutedEventArgs e) => await ViewModel.Covers.ChooseStyleAsync(isWide: false);
 
-    private async void WideStyle_Checked(object sender, RoutedEventArgs e) => await ViewModel.ChooseStyleAsync(isWide: true);
+    private async void WideStyle_Checked(object sender, RoutedEventArgs e) => await ViewModel.Covers.ChooseStyleAsync(isWide: true);
 
     private async void TileGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (TileGrid.SelectedItem is CoverTile tile)
         {
-            await ViewModel.ChooseCoverAsync(tile.Choice);
+            await ViewModel.Covers.ChooseAsync(tile.Choice);
         }
     }
 
@@ -214,7 +242,7 @@ public sealed partial class GameFormDialog : ContentDialog
     {
         if (await Pickers.PickFileAsync(XamlRoot, ".png", ".jpg", ".jpeg", ".bmp") is { } path)
         {
-            await ViewModel.ChooseOwnImageAsync(path);
+            await ViewModel.Covers.ChooseOwnImageAsync(path);
         }
     }
 

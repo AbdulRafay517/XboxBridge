@@ -23,6 +23,7 @@ public sealed class AddGamesViewModelTests
     private readonly FakeSource _source = new();
     private readonly TitleArt _art = new();
     private readonly List<Notice?> _notices = [];
+    private readonly LibraryWork _work = new();
     private readonly LibraryPaths _paths;
     private readonly StateStore _state;
     private readonly LibraryStore _library;
@@ -46,6 +47,7 @@ public sealed class AddGamesViewModelTests
                 NullLogger<GameLibraryService>.Instance),
             _library,
             _state,
+            _work,
             notice =>
             {
                 lock (_notices)
@@ -212,16 +214,16 @@ public sealed class AddGamesViewModelTests
     }
 
     [TestMethod]
-    public async Task Scan_RejectedKey_IsToldOnce()
+    public async Task Scan_RejectedKey_IsToldOncePerScan()
     {
         _source.Games = [Game("Portal"), Game("Braid")];
         _art.Failure = new InvalidApiKeyException();
 
         await _view.ScanAsync();
-        await _view.ScanAsync();
+        Assert.AreEqual(NoticeAction.OpenSettings, Assert.ContainsSingle(_notices.OfType<Notice>()).Action);
 
-        Notice told = Assert.ContainsSingle(_notices.OfType<Notice>());
-        Assert.AreEqual(NoticeAction.OpenSettings, told.Action);
+        await _view.ScanAsync();
+        Assert.HasCount(2, _notices.OfType<Notice>());
     }
 
     [TestMethod]
@@ -275,6 +277,67 @@ public sealed class AddGamesViewModelTests
             new Notice(NoticeKind.Error, ProblemMessages.Describe(new LibraryException(LibraryProblem.XboxAppWouldNotClose))),
             LastNotice);
         Assert.AreEqual(ReviewStatus.AlreadyAdded, Row("Portal").Status);
+    }
+
+    [TestMethod]
+    public async Task Add_WithARepeatedGame_CannotBeCancelledOnceItWrites()
+    {
+        await _view.AddByHandAsync(Draft("Portal"));
+        await _view.AddByHandAsync(Draft("Braid"));
+        await _view.EditAsync(Row("Braid"), Draft("Portal") with { Title = "Twin" });
+        bool isLocked = false;
+        _xbox.OnClose = _ => isLocked = SpinWait.SpinUntil(() => !_view.CanCancel, TimeSpan.FromSeconds(3));
+
+        await _view.AddAsync();
+
+        Assert.IsTrue(isLocked);
+        Assert.Contains("Added 1 game ", LastNotice!.Text);
+    }
+
+    [TestMethod]
+    public async Task Closing_WhilePreparingCovers_StopsAndAddsNothing()
+    {
+        await _view.AddByHandAsync(Draft("Portal"));
+        _downloads.Endless.Add(CoverUrl);
+        Task add = _view.AddAsync();
+        await Until(() => _downloads.Count == 1);
+
+        await _work.FinishAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        await add;
+        Assert.IsFalse(File.Exists(_paths.ManifestFile));
+    }
+
+    [TestMethod]
+    public async Task Closing_WhileWriting_WaitsForTheGameToBeAdded()
+    {
+        await _view.AddByHandAsync(Draft("Portal"));
+        TaskCompletionSource closed = new();
+        _xbox.CloseGate = closed.Task;
+        Task add = _view.AddAsync();
+        await Until(() => _xbox.CloseCount == 1 && !_view.CanCancel);
+
+        Task finish = _work.FinishAsync();
+        Assert.IsFalse(finish.IsCompleted);
+        closed.SetResult();
+        await finish.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await add;
+        Assert.AreEqual("Portal", Assert.ContainsSingle(_library.Read().Entries).Title);
+        Assert.AreEqual(1, _xbox.OpenCount);
+    }
+
+    [TestMethod]
+    public void Ticking_AnnouncesTheRowAgain()
+    {
+        GameRow row = new(Draft("Portal"));
+        List<string?> changed = [];
+        row.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        row.IsSelected = false;
+
+        CollectionAssert.Contains(changed, nameof(GameRow.Summary));
+        Assert.EndsWith("not selected", row.Summary);
     }
 
     [TestMethod]

@@ -5,11 +5,17 @@ namespace XboxBridge.App.Shared;
 public sealed class LatestOnly(Action? busyChanged = null)
 {
     private CancellationTokenSource? _current;
+    private bool _isClosed;
 
     public bool IsBusy => _current is not null;
 
     public async Task RunAsync<T>(Func<CancellationToken, Task<T>> fetch, Func<T, CancellationToken, Task> show)
     {
+        if (_isClosed)
+        {
+            return;
+        }
+
         using CancellationTokenSource mine = new();
         Replace(mine);
         try
@@ -35,6 +41,13 @@ public sealed class LatestOnly(Action? busyChanged = null)
     }
 
     public void Cancel() => Replace(null);
+
+    // Nothing runs after this.
+    public void Close()
+    {
+        _isClosed = true;
+        Cancel();
+    }
 
     private void Replace(CancellationTokenSource? next)
     {

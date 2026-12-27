@@ -19,6 +19,7 @@ public sealed partial class AddGamesViewModel(
     GameLibraryService games,
     LibraryStore library,
     StateStore state,
+    LibraryWork libraryWork,
     Notify notify,
     ILogger<AddGamesViewModel> log) : ObservableObject
 {
@@ -40,6 +41,15 @@ public sealed partial class AddGamesViewModel(
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBusy), nameof(IsIdle), nameof(CanScan), nameof(CanAdd), nameof(IsNotAdding))]
     public partial bool IsAdding { get; private set; }
+
+    // A row must not change while its game is being added.
+    partial void OnIsAddingChanged(bool value)
+    {
+        foreach (GameRow row in Rows)
+        {
+            row.IsLocked = value;
+        }
+    }
 
     [ObservableProperty]
     public partial bool CanCancel { get; private set; }
@@ -114,6 +124,7 @@ public sealed partial class AddGamesViewModel(
         }
 
         notify(null);
+        _hasToldAboutKey = false;
         using CancellationTokenSource work = new();
         IsScanning = true;
         Begin(work, "Finding games...");
@@ -150,13 +161,20 @@ public sealed partial class AddGamesViewModel(
         }
     }
 
+    // Does nothing once the library is being written: that has to finish.
     public void Cancel()
     {
-        CanCancel = false;
-        _work?.Cancel();
+        if (CanCancel)
+        {
+            CanCancel = false;
+            ProgressText = "Stopping...";
+            _work?.Cancel();
+        }
     }
 
-    public async Task AddAsync()
+    public Task AddAsync() => libraryWork.RunAsync(AddSelectedAsync, Cancel);
+
+    private async Task AddSelectedAsync()
     {
         GameDraft[] drafts = Rows.Where(row => row.IsSelected).Select(row => row.Draft).ToArray();
         if (IsBusy || drafts.Length == 0)
@@ -168,10 +186,9 @@ public sealed partial class AddGamesViewModel(
         using CancellationTokenSource work = new();
         IsAdding = true;
         Begin(work, "Preparing covers...");
-        ProgressTotal = drafts.Length;
         try
         {
-            Progress<int> progress = new(ShowAddProgress);
+            Progress<AddProgress> progress = new(ShowAddProgress);
             AddResult result = await games.AddAsync(drafts, progress, work.Token);
             await CompareWithLibraryAsync();
             notify(Describe(result, drafts));
@@ -278,17 +295,18 @@ public sealed partial class AddGamesViewModel(
     }
 
     // Reports arrive through the message queue, so the last ones may be late.
-    private void ShowAddProgress(int done)
+    private void ShowAddProgress(AddProgress progress)
     {
-        if (!IsAdding || done <= ProgressDone)
+        if (!CanCancel || progress.Done <= ProgressDone)
         {
             return;
         }
 
-        ProgressDone = done;
-        if (done < ProgressTotal)
+        ProgressTotal = progress.Total;
+        ProgressDone = progress.Done;
+        if (progress.Done < progress.Total)
         {
-            ProgressText = $"Preparing covers: {done} of {ProgressTotal}";
+            ProgressText = $"Preparing covers: {progress.Done} of {progress.Total}";
         }
         else
         {

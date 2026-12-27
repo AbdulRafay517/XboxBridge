@@ -27,6 +27,9 @@ public sealed record ListedGame(LibraryEntry Entry, bool IsOurs, bool IsMissing,
 
 public sealed record AddResult(int Added, IReadOnlyList<string> UsedIconInstead, IReadOnlyList<string> Skipped);
 
+// Covers prepared so far. When all are done, saving to the library begins.
+public sealed record AddProgress(int Done, int Total);
+
 public sealed class DuplicateGameException(string existingTitle)
     : Exception("Another game in the Xbox library already uses this executable with these arguments.")
 {

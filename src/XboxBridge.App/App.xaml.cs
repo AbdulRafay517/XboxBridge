@@ -45,6 +45,7 @@ public partial class App : Application
             .AddXboxBridgeCore()
             .AddSingleton<MainWindow>()
             .AddSingleton<Notify>(provider => provider.GetRequiredService<MainWindow>().Show)
+            .AddSingleton<LibraryWork>()
             .AddSingleton<ImageLoader>()
             .AddSingleton<AddGamesViewModel>()
             .AddTransient<ArtFinder>()

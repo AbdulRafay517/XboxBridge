@@ -46,8 +46,28 @@ public sealed partial class GameRow : ObservableObject
     public bool IsSelected
     {
         get;
-        set => SetProperty(ref field, value && CanSelect);
+        set
+        {
+            if (SetProperty(ref field, value && CanSelect))
+            {
+                OnPropertyChanged(nameof(Summary)); // Narrator reads the tick as part of it
+            }
+        }
     }
+
+    public bool IsLocked
+    {
+        get;
+        set
+        {
+            if (SetProperty(ref field, value))
+            {
+                OnPropertyChanged(nameof(CanChange));
+            }
+        }
+    }
+
+    public bool CanChange => CanSelect && !IsLocked;
 
     public string Title => Draft.Title;
 

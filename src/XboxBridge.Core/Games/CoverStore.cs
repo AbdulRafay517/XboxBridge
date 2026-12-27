@@ -28,7 +28,7 @@ public sealed class CoverStore(LibraryPaths paths, IImageDownloader downloader, 
 
     // One cover per draft, in the same order. A cover that cannot be made becomes the icon.
     public async Task<IReadOnlyList<SavedCover>> SaveAllAsync(
-        IReadOnlyList<GameDraft> drafts, IReadOnlyList<Guid> ids, IProgress<int>? progress, CancellationToken ct)
+        IReadOnlyList<GameDraft> drafts, IReadOnlyList<Guid> ids, IProgress<AddProgress>? progress, CancellationToken ct)
     {
         SavedCover[] saved = new SavedCover[drafts.Count];
         int done = 0;
@@ -40,7 +40,7 @@ public sealed class CoverStore(LibraryPaths paths, IImageDownloader downloader, 
             {
                 (byte[] cover, bool usedIcon) = await ComposeOrUseIconAsync(drafts[index], token).ConfigureAwait(false);
                 saved[index] = new SavedCover(Save(ids[index], cover), usedIcon);
-                progress?.Report(Interlocked.Increment(ref done));
+                progress?.Report(new AddProgress(Interlocked.Increment(ref done), drafts.Count));
             }).ConfigureAwait(false);
         return saved;
     }

@@ -22,14 +22,20 @@ public sealed partial class MainWindow : Window
     private readonly nint _handle;
     private readonly DispatcherQueueTimer _successTimer;
     private readonly LibraryStore _library;
+    private readonly LibraryWork _work;
     private readonly ILogger<MainWindow> _log;
+    private Panel _messagePlace;
     private Notice? _waiting;
+    private bool _isClosing;
 
-    public MainWindow(LibraryStore library, ILogger<MainWindow> log)
+    public MainWindow(LibraryStore library, LibraryWork work, ILogger<MainWindow> log)
     {
         _library = library;
+        _work = work;
         _log = log;
         InitializeComponent();
+        _messagePlace = WindowMessagePlace;
+        AppWindow.Closing += AppWindow_Closing;
         _handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
         _successTimer = DispatcherQueue.CreateTimer();
         _successTimer.Interval = SuccessDuration;
@@ -50,6 +56,11 @@ public sealed partial class MainWindow : Window
     // Safe to call from any thread.
     public void Show(Notice? notice) => DispatcherQueue.TryEnqueue(() =>
     {
+        if (_isClosing)
+        {
+            return; // nobody would have time to read it
+        }
+
         _waiting = null;
         if (notice is null)
         {
@@ -79,7 +90,7 @@ public sealed partial class MainWindow : Window
 
     public void OpenSettings() => Navigation.SelectedItem = Navigation.SettingsItem;
 
-    public static Thickness MessageMargin(bool isOpen) => isOpen ? new Thickness(36, 16, 36, 0) : default;
+    public static Thickness MessageMargin(bool isOpen) => isOpen ? new Thickness(0, 8, 0, 8) : default;
 
     private void Open(Notice notice)
     {
@@ -96,6 +107,8 @@ public sealed partial class MainWindow : Window
         MessageBar.Message = notice.Text;
         MessageBar.ActionButton = ButtonFor(notice.Action);
         MessageBar.IsOpen = true;
+        MessageBar.UpdateLayout();
+        MessageBar.StartBringIntoView(); // the page may be scrolled down
         if (notice is { Kind: NoticeKind.Success, Action: NoticeAction.None })
         {
             _successTimer.Start();
@@ -134,7 +147,7 @@ public sealed partial class MainWindow : Window
         ((Button)sender).IsEnabled = false;
         try
         {
-            await Task.Run(() => _library.RestartXboxAppAsync(CancellationToken.None));
+            await _work.RunAsync(() => Task.Run(() => _library.RestartXboxAppAsync(CancellationToken.None)));
             Show(new Notice(NoticeKind.Success, "The Xbox app was restarted."));
         }
         catch (Exception error)
@@ -152,6 +165,34 @@ public sealed partial class MainWindow : Window
             _waiting = null;
             Open(notice);
         }
+    }
+
+    private void MoveMessageTo(Panel place)
+    {
+        _messagePlace.Children.Remove(MessageBar);
+        place.Children.Add(MessageBar);
+        _messagePlace = place;
+    }
+
+    // Leaving while the library is being changed could leave the Xbox app closed.
+    private async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (!_work.IsRunning)
+        {
+            return;
+        }
+
+        args.Cancel = true;
+        if (_isClosing)
+        {
+            return;
+        }
+
+        _isClosing = true;
+        Navigation.IsEnabled = false;
+        Open(new Notice(NoticeKind.Info, "Finishing up..."));
+        await _work.FinishAsync();
+        Close();
     }
 
     private RectInt32 WorkArea() => DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
@@ -208,8 +249,13 @@ public sealed partial class MainWindow : Window
 
     private void Open(string title, Type page)
     {
+        MoveMessageTo(WindowMessagePlace);
         Navigation.Header = title;
         PageFrame.Navigate(page);
+        if (PageFrame.Content is IMessagePlace { MessagePlace: { } place })
+        {
+            MoveMessageTo(place);
+        }
     }
 
     [DllImport("user32.dll")]

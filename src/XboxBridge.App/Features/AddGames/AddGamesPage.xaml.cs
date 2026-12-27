@@ -10,7 +10,7 @@ using XboxBridge.Core.Games;
 
 namespace XboxBridge.App.Features.AddGames;
 
-public sealed partial class AddGamesPage : Page
+public sealed partial class AddGamesPage : Page, IMessagePlace
 {
     private bool _isAsking;
 
@@ -20,6 +20,8 @@ public sealed partial class AddGamesPage : Page
     }
 
     public AddGamesViewModel ViewModel { get; } = App.Services.GetRequiredService<AddGamesViewModel>();
+
+    public Panel MessagePlace => MessageGrid;
 
     public static string RemoveName(string folder) => $"Remove {folder}";
 
@@ -47,7 +49,11 @@ public sealed partial class AddGamesPage : Page
     protected override async void OnNavigatedTo(NavigationEventArgs e) => await ViewModel.LoadAsync();
 
     // The bindings would otherwise keep this page alive for as long as the view model.
-    protected override void OnNavigatedFrom(NavigationEventArgs e) => Bindings.StopTracking();
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        Bindings.StopTracking();
+        GameList.ItemsSource = null;
+    }
 
     private async void AddFolder_Click(object sender, RoutedEventArgs e) => await AskAsync(async () =>
     {
@@ -119,7 +125,10 @@ public sealed partial class AddGamesPage : Page
     private void GameList_ItemClick(object sender, ItemClickEventArgs e)
     {
         GameRow row = (GameRow)e.ClickedItem;
-        row.IsSelected = !row.IsSelected;
+        if (row.CanChange)
+        {
+            row.IsSelected = !row.IsSelected;
+        }
     }
 
     private void GameList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)

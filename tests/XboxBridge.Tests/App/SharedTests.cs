@@ -80,6 +80,36 @@ public sealed class SharedTests
     }
 
     [TestMethod]
+    public async Task LibraryWork_Finish_StopsWhatCanStop_AndWaitsForTheRest()
+    {
+        LibraryWork work = new();
+        TaskCompletionSource adding = new();
+        TaskCompletionSource writing = new();
+        Task first = work.RunAsync(() => adding.Task, stop: () => adding.SetException(new IOException()));
+        Task second = work.RunAsync(() => writing.Task);
+
+        Task finish = work.FinishAsync();
+        await Assert.ThrowsExactlyAsync<IOException>(() => first);
+        Assert.IsFalse(finish.IsCompleted);
+        Assert.IsTrue(work.IsRunning);
+
+        writing.SetResult();
+        await finish.WaitAsync(TimeSpan.FromSeconds(5));
+        await second;
+        Assert.IsFalse(work.IsRunning);
+    }
+
+    [TestMethod]
+    public async Task LibraryWork_WithNothingRunning_FinishesAtOnce()
+    {
+        LibraryWork work = new();
+        await work.RunAsync(() => Task.CompletedTask);
+
+        Assert.IsFalse(work.IsRunning);
+        Assert.IsTrue(work.FinishAsync().IsCompletedSuccessfully);
+    }
+
+    [TestMethod]
     public async Task LatestOnly_Cancel_StopsTheWork()
     {
         LatestOnly work = new();
