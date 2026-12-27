@@ -1,10 +1,16 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 
 namespace XboxBridge.Core.Storage;
 
-public sealed record OwnedGame(Guid Id, long? SteamGridDbId);
+// Where a game's cover came from. All empty means the program's icon.
+public sealed record OwnedCover(Uri? Cover = null, Uri? WideArt = null, Uri? Logo = null, string? File = null);
+
+// The details are null in a record that does not have them. The key is also null once another record has it.
+public sealed record OwnedGame(
+    Guid Id, long? SteamGridDbId, string? Title = null, string? Key = null, OwnedCover? Cover = null);
 
 public sealed record AppState(
     int Version,
@@ -14,15 +20,18 @@ public sealed record AppState(
     IReadOnlyDictionary<string, long> Links,
     bool IsFirstRunDone = false);
 
-// Tests pass their own wait, so that they need not sleep.
-public sealed class StateStore(string folder, Action<TimeSpan>? wait = null)
+// Tests pass their own wait, so that they need not sleep, and a later version, to see that older files still load.
+public sealed class StateStore(
+    string folder, Action<TimeSpan>? wait = null, ILogger? log = null, int version = StateStore.CurrentVersion)
 {
     private const int CurrentVersion = 1;
+    private const int FirstVersion = 1;
     private const int MoveTries = 5;
 
     private static readonly TimeSpan MoveDelay = TimeSpan.FromMilliseconds(100);
-    private static readonly AppState Empty = new(CurrentVersion, [], null, [], new Dictionary<string, long>());
+    private static readonly TimeSpan LeftoverAge = TimeSpan.FromDays(1);
 
+    private readonly AppState _empty = new(version, [], null, [], new Dictionary<string, long>());
     private readonly Action<TimeSpan> _wait = wait ?? Thread.Sleep;
     private readonly Lock _gate = new();
     private readonly string _file = Path.Combine(folder, "state.json");
@@ -110,26 +119,26 @@ public sealed class StateStore(string folder, Action<TimeSpan>? wait = null)
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            return Empty;
+            return _empty;
         }
 
         try
         {
-            int version = JsonSerializer.Deserialize<FileVersion>(content, JsonSerializerOptions.Web)?.Version ?? 0;
-            if (version > CurrentVersion)
+            int saved = JsonSerializer.Deserialize<FileVersion>(content, JsonSerializerOptions.Web)?.Version ?? 0;
+            if (saved > version)
             {
                 _isReadOnly = true;
-                return Empty;
+                return _empty;
             }
 
-            if (version == CurrentVersion
-                && JsonSerializer.Deserialize<AppState>(content, JsonSerializerOptions.Web) is { } state)
+            if (saved >= FirstVersion && Upgrade(saved, content) is { } state)
             {
                 return state with
                 {
-                    Folders = state.Folders ?? Empty.Folders,
-                    Owned = state.Owned ?? Empty.Owned,
-                    Links = state.Links ?? Empty.Links,
+                    Version = version,
+                    Folders = state.Folders ?? _empty.Folders,
+                    Owned = state.Owned ?? _empty.Owned,
+                    Links = state.Links ?? _empty.Links,
                 };
             }
         }
@@ -139,12 +148,20 @@ public sealed class StateStore(string folder, Action<TimeSpan>? wait = null)
         }
 
         Move(_file, _file + ".bad");
-        return Empty;
+        log?.LogWarning("The settings file was damaged and set aside");
+        return _empty;
     }
+
+    // When the version goes up, older files are upgraded here, with one case for each version that needs it.
+    private static AppState? Upgrade(int saved, byte[] content) => saved switch
+    {
+        _ => JsonSerializer.Deserialize<AppState>(content, JsonSerializerOptions.Web),
+    };
 
     private void Save(AppState state)
     {
         Directory.CreateDirectory(folder);
+        DeleteLeftovers();
         string temp = Path.Combine(folder, $"state-{Guid.NewGuid():N}.tmp");
         try
         {
@@ -160,6 +177,23 @@ public sealed class StateStore(string folder, Action<TimeSpan>? wait = null)
         {
             File.Delete(temp);
             throw;
+        }
+    }
+
+    // What a crash in the middle of saving left behind.
+    private void DeleteLeftovers()
+    {
+        foreach (string file in Directory.EnumerateFiles(folder, "state-*.tmp")
+            .Where(file => File.GetLastWriteTimeUtc(file) < DateTime.UtcNow - LeftoverAge))
+        {
+            try
+            {
+                File.Delete(file);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Left for the next save.
+            }
         }
     }
 

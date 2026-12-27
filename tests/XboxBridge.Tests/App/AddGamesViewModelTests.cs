@@ -459,8 +459,45 @@ public sealed class AddGamesViewModelTests
         await _library.ApplyAsync(document => document.Remove(document.Entries[0].Id), CancellationToken.None);
         await _view.LoadAsync();
 
-        Assert.AreEqual(ReviewStatus.CheckMatch, Row("Portal").Status);
+        Assert.AreEqual(ReviewStatus.Removed, Row("Portal").Status);
         Assert.IsFalse(Row("Portal").IsSelected);
+    }
+
+    [TestMethod]
+    public async Task RemovedGame_IsNotTicked_UntilTheUserTicksIt()
+    {
+        _source.Games = [Game("Portal")];
+        await _view.ScanAsync();
+        await _view.AddAsync();
+        await _library.ApplyAsync(document => document.Remove(document.Entries[0].Id), CancellationToken.None);
+
+        await _view.ScanAsync();
+
+        GameRow row = Row("Portal");
+        Assert.IsFalse(row.IsSelected);
+        Assert.AreEqual("Portal, Removed earlier (Tick it to add it again.), Portal.exe, not selected", row.Summary);
+
+        row.IsSelected = true;
+        await _view.AddAsync();
+        Assert.AreEqual(ReviewStatus.AlreadyAdded, row.Status);
+        Assert.HasCount(1, _library.Read().Entries);
+    }
+
+    [TestMethod]
+    public async Task Scan_LibraryCannotBeRead_DoesNotCallOurGamesRemoved()
+    {
+        _source.Games = [Game("Portal")];
+        await _view.ScanAsync();
+        await _view.AddAsync();
+        string good = File.ReadAllText(_paths.ManifestFile);
+        File.WriteAllText(_paths.ManifestFile, """{"version":99}""");
+
+        await _view.ScanAsync();
+        Assert.AreEqual(ReviewStatus.AlreadyAdded, Row("Portal").Status);
+
+        File.WriteAllText(_paths.ManifestFile, good);
+        await _view.LoadAsync();
+        Assert.AreEqual(ReviewStatus.AlreadyAdded, Row("Portal").Status);
     }
 
     [TestMethod]

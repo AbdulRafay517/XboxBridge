@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
 using XboxBridge.Core.Storage;
 
 namespace XboxBridge.Tests.Storage;
@@ -44,7 +45,9 @@ public sealed class StateStoreTests
     [TestMethod]
     public void Update_RoundTrips()
     {
-        OwnedGame linked = new(Guid.NewGuid(), 7);
+        OwnedGame linked = new(
+            Guid.NewGuid(), 7, "Écran", @"d:\jeux\É.exe|-Fast",
+            new OwnedCover(WideArt: new Uri("https://example.com/wide.png"), Logo: new Uri("https://example.com/logo.png")));
         OwnedGame unlinked = new(Guid.NewGuid(), null);
         new StateStore(_folder).Update(state => state with
         {
@@ -114,6 +117,53 @@ public sealed class StateStoreTests
     }
 
     [TestMethod]
+    public void OlderVersion_IsConverted_NeverTreatedAsDamaged()
+    {
+        new StateStore(_folder).Update(state => state with { Folders = [@"D:\Games"] });
+
+        StateStore later = new(_folder, version: 2);
+
+        Assert.IsFalse(later.IsReadOnly);
+        Assert.HasCount(1, later.Current.Folders);
+        Assert.AreEqual(2, later.Current.Version);
+        Assert.IsTrue(File.Exists(_file));
+        Assert.IsFalse(File.Exists(_file + ".bad"));
+        later.Update(state => state with { IsFirstRunDone = true });
+        Assert.IsTrue(new StateStore(_folder).IsReadOnly); // saved as version 2
+    }
+
+    [TestMethod]
+    public void OwnedGame_FromBeforeItsDetailsWereKept_Loads()
+    {
+        Guid id = Guid.NewGuid();
+        Write($$"""{"version":1,"owned":[{"id":"{{id}}","steamGridDbId":7}]}""");
+
+        Assert.AreEqual(new OwnedGame(id, 7), new StateStore(_folder).Current.Owned.Single());
+    }
+
+    [TestMethod]
+    public void Save_RemovesOldLeftovers_ButNothingElse()
+    {
+        Directory.CreateDirectory(_folder);
+        string old = Path.Combine(_folder, "state-old.tmp");
+        string held = Path.Combine(_folder, "state-held.tmp");
+        string recent = Path.Combine(_folder, "state-recent.tmp");
+        string other = Path.Combine(_folder, "notes.tmp");
+        foreach (string file in new[] { old, held, recent, other })
+        {
+            File.WriteAllText(file, "x");
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(file == recent ? -23 : -25));
+        }
+
+        using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            new StateStore(_folder).Update(state => state with { IsFirstRunDone = true });
+        }
+
+        CollectionAssert.AreEquivalent(new[] { _file, held, recent, other }, Directory.GetFiles(_folder));
+    }
+
+    [TestMethod]
     [DataRow("")]
     [DataRow("{\"version\":1,")]
     [DataRow("null")]
@@ -122,9 +172,11 @@ public sealed class StateStoreTests
     public void CorruptFile_IsSetAside(string content)
     {
         Write(content);
-        StateStore store = new(_folder);
+        LineLogger log = new();
+        StateStore store = new(_folder, log: log);
 
         Assert.IsEmpty(store.Current.Owned);
+        Assert.AreEqual("Warning: The settings file was damaged and set aside", Assert.ContainsSingle(log.Lines));
         Assert.IsFalse(store.IsReadOnly);
         Assert.IsFalse(File.Exists(_file));
         Assert.AreEqual(content, File.ReadAllText(_file + ".bad"));
@@ -232,5 +284,20 @@ public sealed class StateStoreTests
         Assert.IsTrue(read.IsFirstRunDone);
         Assert.AreEqual(1, read.Version);
         Assert.HasCount(1, read.Folders);
+    }
+
+    private sealed class LineLogger : ILogger
+    {
+        public List<string> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            Lines.Add($"{logLevel}: {formatter(state, exception)}");
     }
 }

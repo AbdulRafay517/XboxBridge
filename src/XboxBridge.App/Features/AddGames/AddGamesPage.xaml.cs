@@ -39,6 +39,7 @@ public sealed partial class AddGamesPage : Page, IMessagePlace
         ReviewStatus.Ready => "\uE73E",
         ReviewStatus.CheckMatch => "\uE7BA",
         ReviewStatus.NoCover => "\uE8B9",
+        ReviewStatus.Removed => "\uE81C",
         _ => "\uE8F1",
     };
 

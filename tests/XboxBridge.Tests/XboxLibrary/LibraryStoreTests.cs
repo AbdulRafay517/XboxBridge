@@ -187,6 +187,30 @@ public sealed class LibraryStoreTests
     }
 
     [TestMethod]
+    public async Task Apply_RemovesOldLeftovers_ButNothingElse()
+    {
+        Write(Json(Old));
+        string folder = Path.GetDirectoryName(_paths.ManifestFile)!;
+        string old = Path.Combine(folder, "xboxbridge-old.tmp");
+        string held = Path.Combine(folder, "xboxbridge-held.tmp");
+        string recent = Path.Combine(folder, "xboxbridge-recent.tmp");
+        string theirs = Path.Combine(folder, "other.tmp");
+        foreach (string file in new[] { old, held, recent, theirs })
+        {
+            File.WriteAllText(file, "x");
+            File.SetLastWriteTimeUtc(file, Now.UtcDateTime.AddHours(file == recent ? -23 : -25));
+        }
+
+        using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await Add(Portal);
+        }
+
+        CollectionAssert.AreEquivalent(new[] { _paths.ManifestFile, held, recent, theirs }, Directory.GetFiles(folder));
+        AssertEntries(Old, Portal);
+    }
+
+    [TestMethod]
     public async Task Apply_KeepsTenBackups()
     {
         Directory.CreateDirectory(_paths.BackupsFolder);

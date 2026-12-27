@@ -13,8 +13,10 @@ public sealed class GameLibraryService(
 
     public IReadOnlyList<ListedGame> List()
     {
+        IReadOnlyList<LibraryEntry> entries = library.Read().Entries;
+        RecoverOwned(entries);
         Dictionary<Guid, OwnedGame> owned = state.Current.Owned.ToDictionary(game => game.Id);
-        return library.Read().Entries
+        return entries
             .Select(entry => new ListedGame(
                 entry,
                 owned.ContainsKey(entry.Id),
@@ -65,7 +67,8 @@ public sealed class GameLibraryService(
         // Before saving covers: creating their folder would make the Xbox app look installed.
         library.RequireXboxApp();
 
-        HashSet<string> known = (ReadEntries() ?? []).Select(KeyOf).ToHashSet();
+        IReadOnlyList<LibraryEntry>? entries = ReadEntries();
+        HashSet<string> known = (entries ?? []).Select(KeyOf).ToHashSet();
         ILookup<bool, GameDraft> isNew = drafts.ToLookup(draft => known.Add(KeyOf(draft)));
         GameDraft[] accepted = isNew[true].ToArray();
         IEnumerable<string> skipped = isNew[false].Select(draft => draft.Title);
@@ -74,7 +77,8 @@ public sealed class GameLibraryService(
             return new AddResult(0, [], skipped.ToArray());
         }
 
-        Guid[] ids = accepted.Select(_ => Guid.NewGuid()).ToArray();
+        Guid?[] removed = accepted.Select(draft => entries is null ? null : FindRemoved(draft, entries)).ToArray();
+        Guid[] ids = removed.Select(id => id ?? Guid.NewGuid()).ToArray();
         try
         {
             IReadOnlyList<SavedCover> images =
@@ -84,10 +88,9 @@ public sealed class GameLibraryService(
                 .ToArray();
 
             // Saved before the library, so a game in the library is always known to be ours.
-            state.Update(current => accepted.Aggregate(current, WithLink) with
-            {
-                Owned = [.. current.Owned, .. accepted.Zip(ids, (draft, id) => new OwnedGame(id, draft.SteamGridDbId))],
-            });
+            state.Update(current => accepted
+                .Zip(ids, (draft, id) => OwnedFor(id, draft, null))
+                .Aggregate(accepted.Aggregate(current, WithLink), WithOwned));
 
             HashSet<Guid> late = [];
             DateTimeOffset now = time.GetUtcNow();
@@ -102,7 +105,39 @@ public sealed class GameLibraryService(
         }
         finally
         {
-            await CleanUpAsync(ids).ConfigureAwait(false);
+            await CleanUpAsync(ids.Where((_, index) => removed[index] is null).ToArray()).ConfigureAwait(false);
+        }
+    }
+
+    // A game that comes back gets its old ID, so that it has one record, and a restored backup does not add it twice.
+    private Guid? FindRemoved(GameDraft draft, IReadOnlyList<LibraryEntry> entries) => state.Current.Owned
+        .FirstOrDefault(game => game.Key == KeyOf(draft) && entries.All(entry => entry.Id != game.Id))?.Id;
+
+    // Once state.json was lost or damaged, the names of our covers still tell which games are ours.
+    private void RecoverOwned(IReadOnlyList<LibraryEntry> entries)
+    {
+        HashSet<Guid> known = state.Current.Owned.Select(game => game.Id).ToHashSet();
+        LibraryEntry[] lost = entries.Where(entry => !known.Contains(entry.Id) && CoverStore.IsCoverOf(entry)).ToArray();
+        if (lost.Length == 0 || state.IsReadOnly)
+        {
+            return;
+        }
+
+        try
+        {
+            state.Update(current => lost.Aggregate(
+                current,
+                (found, entry) => WithOwned(found, new OwnedGame(
+                    entry.Id,
+                    found.Links.TryGetValue(KeyOf(entry), out long link) ? link : null,
+                    entry.Title,
+                    KeyOf(entry)))));
+            log.LogWarning("Recognised {GameCount} games of ours that were missing from the settings", lost.Length);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning("Could not save the recognised games: {ErrorType}", e.GetType().Name);
+            log.LogDebug(e, "Saving the recognised games failed");
         }
     }
 

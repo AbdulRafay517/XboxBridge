@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using XboxBridge.Core.Abstractions;
 using XboxBridge.Core.Artwork;
 using XboxBridge.Core.Artwork.SteamGridDb;
@@ -16,8 +17,9 @@ public static class CoreServices
     private static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(15);
 
     public static IServiceCollection AddXboxBridgeCore(this IServiceCollection services) => services
-        .AddSingleton(_ => new StateStore(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XboxBridge")))
+        .AddSingleton(provider => new StateStore(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XboxBridge"),
+            log: provider.GetService<ILogger<StateStore>>()))
         // Sources and Artwork may not use Storage, so they get the folders and the key through these.
         .AddSingleton<Func<IReadOnlyList<string>>>(provider =>
             () => provider.GetRequiredService<StateStore>().Current.Folders)

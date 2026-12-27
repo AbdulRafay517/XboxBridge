@@ -5,6 +5,7 @@ using XboxBridge.Core.Artwork.SteamGridDb;
 using XboxBridge.Core.Matching;
 using XboxBridge.Core.Storage;
 using XboxBridge.Core.XboxLibrary;
+using static XboxBridge.Core.Games.GameLinks;
 
 namespace XboxBridge.Core.Games;
 
@@ -14,6 +15,9 @@ public enum ReviewStatus
     CheckMatch,
     NoCover,
     AlreadyAdded,
+
+    // Added by us before, but no longer in the library.
+    Removed,
 }
 
 // Added is the game's entry when it is already in the library.
@@ -27,35 +31,47 @@ public sealed class ReviewService(
 
     private sealed record Found(MatchResult Match, IReadOnlyList<CoverOption> Covers);
 
+    // Without the existing entries, because the library could not be read, our own games count as still there.
     public async Task<ReviewItem> ReviewAsync(
-        ScannedGame game, IReadOnlyList<LibraryEntry> existing, ArtSites sites, CancellationToken ct)
+        ScannedGame game, IReadOnlyList<LibraryEntry>? existing, ArtSites sites, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         AppState saved = state.Current;
-        (LibraryEntry? added, OwnedGame? ours) = FindAdded(game, existing, saved.Owned);
-        string executable = ChooseExecutable(game, added, saved.Links);
+        (LibraryEntry? added, OwnedGame? ours) = FindAdded(game, existing ?? [], saved.Owned);
+        OwnedGame? gone = added is null ? FindGone(game, existing ?? [], saved.Owned) : null;
+        (string? knownPath, string arguments) = gone?.Key is { } key ? GameKey.Split(key) : (added?.ExecutablePath, game.Arguments);
+        string executable = ChooseExecutable(game, knownPath, saved.Links);
         if (added is not null)
         {
             // Nothing to look up: the game has its title and cover.
             GameDraft known = new(
-                added.Title, executable, added.Arguments, ours?.SteamGridDbId, new CoverChoice.ExecutableIcon());
+                added.Title, executable, added.Arguments, ours?.SteamGridDbId, ChoiceOf(ours?.Cover));
             return new ReviewItem(known, ReviewStatus.AlreadyAdded, NoMatch, game, added);
         }
 
+        ReviewStatus goneStatus = existing is null ? ReviewStatus.AlreadyAdded : ReviewStatus.Removed;
+        long? link = saved.Links.TryGetValue(GameKey.For(executable, arguments), out long linked) ? linked : null;
+        if (gone is { Title: { } title, Cover: { } cover } && gone.SteamGridDbId == link)
+        {
+            GameDraft before = new(title, executable, arguments, link, ChoiceOf(cover));
+            return new ReviewItem(before, goneStatus, NoMatch, game);
+        }
+
         SearchTerm term = TermFor(game);
-        Found found = saved.Links.TryGetValue(GameKey.For(executable, game.Arguments), out long link)
-            ? await FindLinkedAsync(link, term, sites, ct).ConfigureAwait(false)
+        Found found = link is { } id
+            ? await FindLinkedAsync(id, term, sites, ct).ConfigureAwait(false)
             : await SearchAsync(term, sites, ct).ConfigureAwait(false);
 
         GameMatch? best = found.Match.Best;
         GameDraft draft = new(
             best is not null && found.Match.IsConfident ? best.Name : term.Text,
             executable,
-            game.Arguments,
+            arguments,
             best is { Source: ArtSource.SteamGridDb } ? best.Id : null,
             found.Covers.Count > 0 ? new CoverChoice.Remote(found.Covers[0].Url) : new CoverChoice.ExecutableIcon());
 
-        return new ReviewItem(draft, StatusOf(game, found.Match, draft.Cover), found.Match, game);
+        ReviewStatus status = gone is null ? StatusOf(game, found.Match, draft.Cover) : goneStatus;
+        return new ReviewItem(draft, status, found.Match, game);
     }
 
     // Lets the list follow the library without asking the artwork sites again.
@@ -83,13 +99,25 @@ public sealed class ReviewService(
             .FirstOrDefault();
     }
 
-    // The one in the library, else one the user linked, else the best guess.
-    private static string ChooseExecutable(
-        ScannedGame game, LibraryEntry? added, IReadOnlyDictionary<string, long> links)
+    // Our newest record of one of the game's executables, unless its entry is still there under another path.
+    private static OwnedGame? FindGone(
+        ScannedGame game, IReadOnlyList<LibraryEntry> existing, IReadOnlyList<OwnedGame> owned)
     {
-        string? addedKey = added is null ? null : GameKey.For(added.ExecutablePath, "");
+        HashSet<string> paths = game.Executables.Select(candidate => GameKey.For(candidate.Path, "")).ToHashSet();
+        return owned.LastOrDefault(ours => ours.Key is { } key
+            && GameKey.Split(key) is var (path, arguments)
+            && paths.Contains(GameKey.For(path, ""))
+            && (game.Arguments.Length == 0 || game.Arguments == arguments)
+            && existing.All(entry => entry.Id != ours.Id));
+    }
+
+    // The one we know from the library or our own record, else one the user linked, else the best guess.
+    private static string ChooseExecutable(
+        ScannedGame game, string? knownPath, IReadOnlyDictionary<string, long> links)
+    {
+        string? knownKey = knownPath is null ? null : GameKey.For(knownPath, "");
         string[] paths = game.Executables.Select(candidate => candidate.Path).ToArray();
-        return paths.FirstOrDefault(path => GameKey.For(path, "") == addedKey)
+        return paths.FirstOrDefault(path => GameKey.For(path, "") == knownKey)
             ?? paths.FirstOrDefault(path => links.ContainsKey(GameKey.For(path, game.Arguments)))
             ?? paths[0];
     }

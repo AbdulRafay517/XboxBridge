@@ -67,11 +67,12 @@ public sealed class GameLibraryServiceTests
         return entry;
     }
 
+    // After a restart, with every artwork site out of reach.
     private Task<ReviewItem> Rescan(params string[] executables)
     {
         FakeHttp offline = new(_ => throw new HttpRequestException("offline"));
         ReviewService review = new(
-            [], new SteamGridDbProvider(new HttpClient(offline), () => "test-key-123"), _state, NullLogger<ReviewService>.Instance);
+            [], new SteamGridDbProvider(new HttpClient(offline), () => "test-key-123"), new StateStore(StateFolder), NullLogger<ReviewService>.Instance);
         ScannedGame game = new(
             Path.GetDirectoryName(executables[0])!,
             "Portal",
@@ -712,6 +713,141 @@ public sealed class GameLibraryServiceTests
         Assert.IsTrue(game.IsOurs);
         Assert.AreEqual(7, game.SteamGridDbId);
         Assert.IsTrue(File.Exists(game.Entry.ImagePath));
+    }
+
+    public static IEnumerable<object[]> Covers =>
+    [
+        [new CoverChoice.Remote(Url("Chosen"))],
+        [new CoverChoice.WideArt(Url("art"), Url("logo"))],
+        [new CoverChoice.WideArt(Url("art"), null)],
+        [new CoverChoice.ExecutableIcon()],
+    ];
+
+    [TestMethod]
+    [DynamicData(nameof(Covers))]
+    public async Task Rescan_AfterRemoving_KeepsTheDetails_AndSaysSo(CoverChoice cover)
+    {
+        GameDraft draft = Draft("Portal", cover, 7) with { Title = "My Portal", Arguments = "-fast" };
+        await Add(draft);
+        await Remove(Entry("My Portal").Id);
+
+        ReviewItem item = await Rescan(draft.ExecutablePath);
+
+        Assert.AreEqual(ReviewStatus.Removed, item.Status);
+        Assert.AreEqual(draft, item.Draft);
+    }
+
+    [TestMethod]
+    public async Task Rescan_AfterDeletingInTheXboxApp_KeepsTheEditedDetails()
+    {
+        await Add(Draft("Portal", new CoverChoice.LocalFile(@"D:\none.png"), 7));
+        GameDraft edited = Draft("Portal", new CoverChoice.KeepCurrent(), 8) with { Title = "Edited" };
+        await Edit(Entry("Portal").Id, edited);
+        await _library.ApplyAsync(document => document.Remove(document.Entries[0].Id), CancellationToken.None);
+
+        ReviewItem item = await Rescan(Path.Combine(_root, "Games", "Portal", "first.exe"), edited.ExecutablePath);
+
+        Assert.AreEqual(ReviewStatus.Removed, item.Status);
+        Assert.AreEqual(edited with { Cover = new CoverChoice.LocalFile(@"D:\none.png") }, item.Draft);
+    }
+
+    [TestMethod]
+    public async Task Rescan_RemovedGameWithANewerLink_KeepsThatLink()
+    {
+        GameDraft draft = Draft("Portal", link: 7);
+        await Add(draft);
+        await Remove(Entry("Portal").Id);
+        _service.SaveLink(draft with { SteamGridDbId = 8 });
+
+        ReviewItem item = await Rescan(draft.ExecutablePath);
+
+        Assert.AreEqual(ReviewStatus.Removed, item.Status);
+        Assert.AreEqual(8, item.Draft.SteamGridDbId);
+    }
+
+    [TestMethod]
+    public async Task Add_RemovedGameAgain_IsTheSameGameAsBefore()
+    {
+        await Add(Draft("Portal", link: 7));
+        Guid first = Entry("Portal").Id;
+        await Remove(first);
+
+        AddResult result = await Add(Draft("Portal", link: 8));
+
+        Assert.AreEqual(1, result.Added);
+        Assert.AreEqual(first, Entry("Portal").Id); // so a restored backup cannot bring a second one back
+        Assert.AreEqual(8, Assert.ContainsSingle(_state.Current.Owned).SteamGridDbId);
+        Assert.AreEqual(ReviewStatus.AlreadyAdded, (await Rescan(Entry("Portal").ExecutablePath)).Status);
+        await Remove(first);
+        Assert.AreEqual(8, (await Rescan(Draft("Portal").ExecutablePath)).Draft.SteamGridDbId);
+    }
+
+    [TestMethod]
+    public async Task Add_RemovedGameAgain_ButItFails_StillKnowsItWasRemoved()
+    {
+        await Add(Draft("Portal"));
+        await Remove(Entry("Portal").Id);
+        using (LockManifest())
+        {
+            await Assert.ThrowsExactlyAsync<LibraryException>(() => Add(Draft("Portal")));
+        }
+
+        // Even once no backup knows the game any more.
+        Directory.Delete(_paths.BackupsFolder, true);
+        using (LockManifest())
+        {
+            await Assert.ThrowsExactlyAsync<LibraryException>(() => Add(Draft("Portal")));
+        }
+
+        Assert.AreEqual(ReviewStatus.Removed, (await Rescan(Draft("Portal").ExecutablePath)).Status);
+    }
+
+    [TestMethod]
+    public async Task Add_WhereAMovedGameUsedToBe_LeavesOneRecordPerKey()
+    {
+        await Add(Draft("Portal"));
+        LibraryEntry moved = Entry("Portal") with { ExecutablePath = Draft("Elsewhere").ExecutablePath };
+        await _library.ApplyAsync(document => document.Update(moved), CancellationToken.None); // in the Xbox app
+
+        await Add(Draft("Portal") with { Title = "New" });
+
+        Assert.HasCount(2, _library.Read().Entries);
+        Assert.IsTrue(_service.List().All(game => game.IsOurs));
+        string key = GameKey.For(Draft("Portal").ExecutablePath, "");
+        Assert.AreEqual(Entry("New").Id, _state.Current.Owned.Single(game => game.Key == key).Id);
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("{")]
+    public async Task List_AfterLosingTheState_RecoversOurGames(string? damaged)
+    {
+        await Add(Draft("Portal", link: 7));
+        LibraryEntry portal = Entry("Portal");
+        await AddByUser("Theirs");
+        LibraryEntry copy = portal with { Id = Guid.NewGuid(), Title = "Copy", ExecutablePath = @"D:\copy.exe" }; // has another game's cover
+        await _library.ApplyAsync(document => document.Add(copy, DateTimeOffset.UnixEpoch), CancellationToken.None);
+        string file = Path.Combine(StateFolder, "state.json");
+        File.Delete(file);
+        if (damaged is not null)
+        {
+            File.WriteAllText(file, damaged);
+        }
+
+        GameLibraryService service = CreateService(new StateStore(StateFolder));
+
+        Assert.AreEqual("Portal", service.List().Single(game => game.IsOurs).Entry.Title);
+        await service.RemoveAsync(portal.Id, CancellationToken.None);
+        Assert.AreEqual(ReviewStatus.Removed, (await Rescan(portal.ExecutablePath)).Status);
+    }
+
+    [TestMethod]
+    public async Task List_StateFromANewerVersion_RecoversNothing()
+    {
+        await Add(Draft("Portal"));
+        File.WriteAllText(Path.Combine(StateFolder, "state.json"), """{"version":2}""");
+
+        Assert.IsFalse(CreateService(new StateStore(StateFolder)).List().Single().IsOurs);
     }
 
     private sealed class CallbackProgress(Action onReport) : IProgress<AddProgress>

@@ -7,7 +7,10 @@ namespace XboxBridge.Core.XboxLibrary;
 internal static class LibraryFile
 {
     private const int MoveTries = 5;
+    private const string TempPrefix = "xboxbridge-";
+    private const string TempExtension = ".tmp";
     private static readonly TimeSpan MoveDelay = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan LeftoverAge = TimeSpan.FromDays(1);
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
 
@@ -61,10 +64,11 @@ internal static class LibraryFile
         string target, byte[] content, Func<bool> mayReplace, TimeProvider time, ILogger log)
     {
         string folder = Path.GetDirectoryName(target)!;
-        string temp = Path.Combine(folder, $"xboxbridge-{Guid.NewGuid():N}.tmp");
+        string temp = Path.Combine(folder, $"{TempPrefix}{Guid.NewGuid():N}{TempExtension}");
         try
         {
             Guard(LibraryProblem.CannotWrite, () => WriteToDisk(folder, temp, content));
+            DeleteLeftovers(folder, time, log);
             return await MoveAsync(temp, target, mayReplace, time).ConfigureAwait(false);
         }
         finally
@@ -140,6 +144,17 @@ internal static class LibraryFile
     {
         ReadOnlySpan<byte> bytes = content;
         return StrictUtf8.GetString(bytes.StartsWith(Encoding.UTF8.Preamble) ? bytes[Encoding.UTF8.Preamble.Length..] : bytes);
+    }
+
+    // What a crash in the middle of saving left behind.
+    private static void DeleteLeftovers(string folder, TimeProvider time, ILogger log)
+    {
+        DateTime before = time.GetUtcNow().UtcDateTime - LeftoverAge;
+        foreach (string file in Directory.EnumerateFiles(folder, $"{TempPrefix}*{TempExtension}")
+            .Where(file => File.GetLastWriteTimeUtc(file) < before))
+        {
+            DeleteTemp(file, log);
+        }
     }
 
     private static void DeleteTemp(string temp, ILogger log)

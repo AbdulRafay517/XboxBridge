@@ -140,7 +140,7 @@ public sealed partial class AddGamesViewModel : ObservableObject
             }
 
             ShowRows(Merge(Rows, found));
-            await ReviewAllAsync(existing ?? [], sites, work.Token);
+            await ReviewAllAsync(existing, sites, work.Token);
             isDone = true;
         }
         catch (OperationCanceledException) when (work.IsCancellationRequested)
@@ -316,7 +316,7 @@ public sealed partial class AddGamesViewModel : ObservableObject
         return rows;
     }
 
-    private async Task ReviewAllAsync(IReadOnlyList<LibraryEntry> existing, ArtSites sites, CancellationToken ct)
+    private async Task ReviewAllAsync(IReadOnlyList<LibraryEntry>? existing, ArtSites sites, CancellationToken ct)
     {
         GameRow[] waiting = Rows.Where(row => row.IsLookingUp).ToArray();
         ProgressTotal = waiting.Length;

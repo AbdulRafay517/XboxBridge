@@ -15,6 +15,13 @@ public sealed class CoverStore(LibraryPaths paths, IImageDownloader downloader, 
     private const string Prefix = "xboxbridge-";
     private const string Extension = ".png";
 
+    public static bool IsCoverOf(LibraryEntry entry)
+    {
+        string name = Path.GetFileName(entry.ImagePath);
+        return name.StartsWith($"{Prefix}{entry.Id:D}-", StringComparison.OrdinalIgnoreCase)
+            && name.EndsWith(Extension, StringComparison.OrdinalIgnoreCase);
+    }
+
     public async Task<byte[]> ComposeAsync(CoverChoice choice, string executablePath, CancellationToken ct) => choice switch
     {
         CoverChoice.Remote remote =>

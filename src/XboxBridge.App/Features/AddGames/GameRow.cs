@@ -100,6 +100,7 @@ public sealed partial class GameRow : ObservableObject
         ReviewStatus.Ready => "Ready",
         ReviewStatus.CheckMatch => "Check the match",
         ReviewStatus.NoCover => "No cover",
+        ReviewStatus.Removed => "Removed earlier",
         _ => "Already added",
     };
 
@@ -109,6 +110,7 @@ public sealed partial class GameRow : ObservableObject
             $"Is this \u201C{best.Name}\u201D?" + (isAmbiguous ? " Check the exe too." : ""),
         ReviewStatus.CheckMatch => "Check that the exe is the game.",
         ReviewStatus.NoCover => "The program's icon will be used.",
+        ReviewStatus.Removed => "Tick it to add it again.",
         _ => "",
     };
 
@@ -150,7 +152,7 @@ public sealed partial class GameRow : ObservableObject
         bool wasSelected = IsSelected;
         _item = item;
         _isAdded = item.Status is ReviewStatus.AlreadyAdded;
-        _statusIfNotAdded = item.Status is ReviewStatus.AlreadyAdded ? ReviewStatus.NoCover : item.Status;
+        _statusIfNotAdded = item.Status;
         Draft = item.Draft;
         IsLookingUp = false;
         IsSelected = isSame ? wasSelected : Status is ReviewStatus.Ready;
@@ -183,6 +185,10 @@ public sealed partial class GameRow : ObservableObject
         if (isAdded)
         {
             IsSelected = false;
+        }
+        else
+        {
+            _statusIfNotAdded = ReviewStatus.Removed;
         }
 
         Changed();
