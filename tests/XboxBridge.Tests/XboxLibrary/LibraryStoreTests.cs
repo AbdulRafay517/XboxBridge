@@ -130,15 +130,100 @@ public sealed class LibraryStoreTests
     }
 
     [TestMethod]
-    public void Read_InvalidUtf8_IsUnsupported()
+    public void Read_InvalidUtf8_IsDamaged()
     {
         byte[] bytes = Encoding.UTF8.GetBytes(Json(Old));
         bytes[Array.IndexOf(bytes, (byte)'O')] = 0xFF;
         Write(bytes);
 
         Assert.AreEqual(
-            LibraryProblem.UnsupportedFormat,
+            LibraryProblem.Damaged,
             Assert.ThrowsExactly<LibraryException>(() => _store.Read()).Problem);
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow(NotJson)]
+    public void Read_WhileTheXboxAppIsSaving_LooksAgain(string halfWritten)
+    {
+        Write(halfWritten);
+        _time.OnDelay = _ => Write(Json(Old));
+
+        AssertEntries(Old);
+
+        Assert.AreEqual(1, _time.DelayCount);
+    }
+
+    [TestMethod]
+    public void Preview_WhileTheXboxAppIsSaving_LooksAgain()
+    {
+        Write(NotJson);
+        _time.OnDelay = _ => Write(Json(Old));
+
+        Assert.AreEqual(Old, Assert.ContainsSingle(_store.Preview(WriteBackup(Json(Portal))).Disappearing));
+    }
+
+    [TestMethod]
+    [DataRow(UnknownVersion, LibraryProblem.UnsupportedFormat, 0)]
+    [DataRow(NotJson, LibraryProblem.Damaged, 1)]
+    public void Read_TellsDamageFromAnUnknownFormat(string content, LibraryProblem problem, int waits)
+    {
+        Write(content);
+
+        Assert.AreEqual(problem, Assert.ThrowsExactly<LibraryException>(() => _store.Read()).Problem);
+        Assert.AreEqual(waits, _time.DelayCount);
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    [DataRow(" \r\n")]
+    public async Task Apply_LibraryIsGoneButABackupHoldsGames_OnlyStartsANewOneWhenTold(string? content)
+    {
+        Write(Json(Old));
+        await Add(Portal); // makes the backup
+        int closes = _xbox.CloseCount;
+        Damage(content);
+
+        await AssertFails(LibraryProblem.Lost, () => Add(Other));
+        Assert.AreEqual(LibraryProblem.Lost, Assert.ThrowsExactly<LibraryException>(() => _store.Read(mayBeNew: false)).Problem);
+        Assert.AreEqual(closes, _xbox.CloseCount);
+        AssertEntries();
+
+        await _store.ApplyAsync(document => document.Add(Other, Now), default, mayStartNew: true);
+        AssertEntries(Other);
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("no games")]
+    public async Task Apply_LibraryIsGoneAndTheNewestBackupIsEmpty_StartsANewOne(string newest)
+    {
+        Directory.CreateDirectory(_paths.BackupsFolder);
+        File.WriteAllText(Path.Combine(_paths.BackupsFolder, "library-20200101T0000000000000Z.manifest"), Json(Old));
+        File.WriteAllText(
+            Path.Combine(_paths.BackupsFolder, "library-20200102T0000000000000Z.manifest"), newest.Length == 0 ? "" : Json());
+
+        await Add(Portal);
+
+        AssertEntries(Portal);
+    }
+
+    [TestMethod]
+    public async Task Apply_LibraryLockedAndThenFoundGone_IsRefused()
+    {
+        Write(Json(Old));
+        await Add(Portal);
+        FileStream locked = new(_paths.ManifestFile, FileMode.Open, FileAccess.Read, FileShare.None);
+        _xbox.OnClose = _ =>
+        {
+            locked.Dispose();
+            Damage("");
+        };
+
+        await AssertFails(LibraryProblem.Lost, () => Add(Other));
+
+        Assert.IsEmpty(Manifest());
     }
 
     [TestMethod]
@@ -297,7 +382,7 @@ public sealed class LibraryStoreTests
 
     [TestMethod]
     [DataRow(UnknownVersion, LibraryProblem.UnsupportedFormat)]
-    [DataRow(NotJson, LibraryProblem.UnsupportedFormat)]
+    [DataRow(NotJson, LibraryProblem.Damaged)]
     [DataRow(Disabled, LibraryProblem.AddedGamesDisabled)]
     public async Task Apply_UnusableFile_DoesNotCloseXboxApp(string content, LibraryProblem problem)
     {
@@ -962,14 +1047,13 @@ public sealed class LibraryStoreTests
     }
 
     [TestMethod]
-    [DataRow(UnknownVersion)]
-    [DataRow(NotJson)]
-    public async Task Restore_UnsupportedBackup_ChangesNothing(string content)
+    [DataRow(UnknownVersion, LibraryProblem.UnsupportedFormat)]
+    [DataRow(NotJson, LibraryProblem.Damaged)]
+    public async Task Restore_UnusableBackup_ChangesNothing(string content, LibraryProblem problem)
     {
         byte[] original = Write(Json(Old));
 
-        await AssertFails(
-            LibraryProblem.UnsupportedFormat, () => _store.RestoreAsync(WriteBackup(content), default));
+        await AssertFails(problem, () => _store.RestoreAsync(WriteBackup(content), default));
 
         CollectionAssert.AreEqual(original, Manifest());
         Assert.IsEmpty(_store.Backups());

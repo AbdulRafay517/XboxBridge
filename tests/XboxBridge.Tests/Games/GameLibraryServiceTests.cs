@@ -219,6 +219,44 @@ public sealed class GameLibraryServiceTests
     }
 
     [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    public async Task Add_LibraryIsGoneButABackupHoldsGames_AsksBeforeStartingANewOne(string? content)
+    {
+        await Add(Draft("Portal"));
+        await Add(Draft("Doom")); // the backup from before this one holds Portal
+        File.Delete(_paths.ManifestFile);
+        if (content is not null)
+        {
+            File.WriteAllText(_paths.ManifestFile, content);
+        }
+
+        int downloads = _downloads.Count;
+        int closes = _xbox.CloseCount;
+
+        LibraryException error = await Assert.ThrowsExactlyAsync<LibraryException>(() => Add(Draft("Quake")));
+
+        Assert.AreEqual(LibraryProblem.Lost, error.Problem);
+        Assert.AreEqual((downloads, closes), (_downloads.Count, _xbox.CloseCount));
+        Assert.HasCount(2, _state.Current.Owned);
+
+        await _service.AddAsync([Draft("Quake")], null, CancellationToken.None, mayStartNew: true);
+        Assert.AreEqual("Quake", Assert.ContainsSingle(_library.Read().Entries).Title);
+    }
+
+    [TestMethod]
+    public async Task Add_LibraryIsDamaged_SaysSo_AndChangesNothing()
+    {
+        await Add(Draft("Portal"));
+        File.WriteAllText(_paths.ManifestFile, "{");
+
+        LibraryException error = await Assert.ThrowsExactlyAsync<LibraryException>(() => Add(Draft("Quake")));
+
+        Assert.AreEqual(LibraryProblem.Damaged, error.Problem);
+        Assert.AreEqual("{", File.ReadAllText(_paths.ManifestFile));
+    }
+
+    [TestMethod]
     public async Task Add_XboxAppSavesTheSameGameOnClosing_IsSkipped()
     {
         LibraryEntry theirs = new(Guid.NewGuid(), "Theirs", Draft("Portal").ExecutablePath, "", "");

@@ -129,6 +129,8 @@ public sealed partial class GameFormViewModel : ObservableObject
 
     public string OfferText => $"Use \u201C{OfferedTitle}\u201D as the title";
 
+    public void Tell(Notice? notice) => Message = notice;
+
     // Fills the fields; LoadAsync does everything that takes time.
     // The current image is the cover file of a game in the library, or empty if it has none.
     public void Open(

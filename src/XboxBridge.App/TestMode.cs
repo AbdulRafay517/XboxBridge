@@ -1,5 +1,6 @@
 #if DEBUG
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using XboxBridge.Core.Storage;
 using XboxBridge.Core.XboxLibrary;
 
@@ -24,7 +25,7 @@ internal static class TestMode
         }
 
         services
-            .AddSingleton(new StateStore(Root))
+            .AddSingleton(provider => new StateStore(Root, log: provider.GetService<ILogger<StateStore>>()))
             .AddSingleton(new LibraryPaths(
                 Path.Combine(Root, "XboxApp", "CustomLibraryManagement.manifest"),
                 Path.Combine(Root, "XboxApp", "Images"),

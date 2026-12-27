@@ -370,6 +370,35 @@ public sealed class AddGamesViewModelTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Add_LibraryIsGoneButABackupHoldsGames_AsksFirst(bool mayStartNew)
+    {
+        await _view.AddByHandAsync(Draft("Portal"));
+        await _view.AddAsync();
+        await _view.AddByHandAsync(Draft("Braid"));
+        await _view.AddAsync();
+        File.Delete(_paths.ManifestFile);
+        await _view.AddByHandAsync(Draft("Doom"));
+        _notices.Clear();
+        int questions = 0;
+
+        await _view.AddAsync(() =>
+        {
+            questions++;
+            Assert.IsFalse(_work.IsRunning, "Closing the window would wait for the answer.");
+            Assert.IsTrue(_view.IsIdle);
+            return Task.FromResult(mayStartNew);
+        });
+
+        Assert.AreEqual(1, questions);
+        Assert.AreEqual(mayStartNew, File.Exists(_paths.ManifestFile));
+        Assert.AreEqual(mayStartNew ? NoticeKind.Success : null, LastNotice?.Kind);
+        Assert.AreEqual(mayStartNew ? ReviewStatus.AlreadyAdded : ReviewStatus.Ready, Row("Doom").Status);
+        Assert.AreEqual(!mayStartNew, Row("Doom").IsSelected);
+    }
+
+    [TestMethod]
     public async Task Add_WithARepeatedGame_CannotBeCancelledOnceItWrites()
     {
         await _view.AddByHandAsync(Draft("Portal"));

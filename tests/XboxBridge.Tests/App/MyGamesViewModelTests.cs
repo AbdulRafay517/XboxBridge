@@ -81,6 +81,7 @@ public sealed class MyGamesViewModelTests
     [TestMethod]
     [DataRow("""{"version":1,"provider":{"version":1,"enabled":false},"gameCache":{"version":1}}""", false)]
     [DataRow("""{"version":2}""", true)]
+    [DataRow("{", false)] // damaged: a newer version would not help
     public async Task LibraryProblem_IsShown_InsteadOfAnEmptyList(string library, bool needsUpdate)
     {
         await _app.AddOursAsync("Braid");

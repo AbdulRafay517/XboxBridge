@@ -23,9 +23,9 @@ internal static class LibraryFile
         {
             return LibraryDocument.Parse(Decode(content));
         }
-        catch (DecoderFallbackException e)
+        catch (Exception e) when (e is DecoderFallbackException or LibraryException && IsDamaged(content))
         {
-            throw new LibraryException(LibraryProblem.UnsupportedFormat, e);
+            throw new LibraryException(LibraryProblem.Damaged, e);
         }
     }
 

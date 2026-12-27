@@ -93,6 +93,15 @@ public sealed partial class MainWindow : Window
 
     public void OpenSettings() => Navigation.SelectedItem = Navigation.SettingsItem;
 
+    public async void OpenBackups()
+    {
+        OpenSettings();
+        if (PageFrame.Content is SettingsPage settings)
+        {
+            await settings.ShowBackupsAsync();
+        }
+    }
+
     public static Thickness MessageMargin(bool isOpen) => isOpen ? new Thickness(0, 8, 0, 8) : default;
 
     private void Open(Notice notice)

@@ -15,6 +15,8 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
     private const string BackupExtension = ".manifest";
     private const string BackupTimeFormat = "yyyyMMdd'T'HHmmssfffffff'Z'";
 
+    private static readonly TimeSpan SaveTime = TimeSpan.FromMilliseconds(250);
+
     private readonly SemaphoreSlim _gate = new(1);
 
     private sealed record Replacement(byte[] Content, IReadOnlyList<LibraryEntry> Entries);
@@ -31,17 +33,19 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
         public bool ShouldReopen { get; set; }
     }
 
-    public LibraryDocument Read() => LibraryFile.Parse(LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotRead));
+    // Not from the UI thread. A blank or missing file is a new library, unless the caller says it may not be one
+    // while the newest backup holds games.
+    public LibraryDocument Read(bool mayBeNew = true) => Parse(ReadSettled(), mayBeNew);
 
     // The change may run twice and see its own earlier result: add only if absent, remove only if present,
     // and do not generate IDs in it.
-    public Task ApplyAsync(Action<LibraryDocument> change, CancellationToken ct)
+    public Task ApplyAsync(Action<LibraryDocument> change, CancellationToken ct, bool mayStartNew = false)
     {
-        return ReplaceAsync(current => LibraryFile.Parse(current), Build, ct);
+        return ReplaceAsync(current => Parse(current, mayStartNew), Build, ct);
 
         Replacement Build(byte[]? current)
         {
-            LibraryDocument document = LibraryFile.Parse(current);
+            LibraryDocument document = Parse(current, mayStartNew);
             change(document);
             return new Replacement(LibraryFile.ToBytes(document), document.Entries);
         }
@@ -55,7 +59,7 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
     {
         IReadOnlyList<LibraryEntry> restored = ReadBackup(backup).Entries;
         IReadOnlyList<LibraryEntry> current =
-            ReplaceableEntries(LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotRead));
+            ReplaceableEntries(ReadSettled());
         return new RestorePreview(
             restored.ExceptBy(current.Select(entry => entry.Id), entry => entry.Id).ToArray(),
             current.ExceptBy(restored.Select(entry => entry.Id), entry => entry.Id).ToArray());
@@ -127,6 +131,40 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
         finally
         {
             _gate.Release();
+        }
+    }
+
+    // The Xbox app may be in the middle of saving, so a damaged file gets a second look.
+    private byte[]? ReadSettled()
+    {
+        byte[]? content = LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotRead);
+        if (content is null || !LibraryFile.IsDamaged(content))
+        {
+            return content;
+        }
+
+        Task.Delay(SaveTime, time).GetAwaiter().GetResult();
+        return LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotRead);
+    }
+
+    private LibraryDocument Parse(byte[]? content, bool mayBeNew)
+    {
+        LibraryDocument document = LibraryFile.Parse(content);
+        return mayBeNew || !LibraryFile.IsDamaged(content) || !HasBackedUpGames()
+            ? document
+            : throw new LibraryException(LibraryProblem.Lost);
+    }
+
+    private bool HasBackedUpGames()
+    {
+        try
+        {
+            return Backups() is [var newest, ..] && ReadEntries(newest).Count > 0;
+        }
+        catch (LibraryException e)
+        {
+            log.LogDebug(e, "Could not read the newest backup");
+            return true; // it may hold games, so better to ask
         }
     }
 
@@ -432,7 +470,7 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
         {
             return LibraryFile.Parse(current).Entries;
         }
-        catch (LibraryException e) when (e.Problem is LibraryProblem.UnsupportedFormat && LibraryFile.IsDamaged(current))
+        catch (LibraryException e) when (e.Problem is LibraryProblem.Damaged)
         {
             return [];
         }

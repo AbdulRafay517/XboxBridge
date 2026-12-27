@@ -226,14 +226,34 @@ public sealed partial class AddGamesViewModel : ObservableObject
         }
     }
 
-    public Task AddAsync() => _libraryWork.RunAsync(AddSelectedAsync, Cancel);
+    // Asks whether to start a new library when the old one is gone but a backup still holds games.
+    public async Task AddAsync(Func<Task<bool>>? askToStartNew = null)
+    {
+        bool isLost = false;
+        await _libraryWork.RunAsync(async () => isLost = await AddSelectedAsync(mayStartNew: false), Cancel);
+        if (!isLost)
+        {
+            return;
+        }
 
-    private async Task AddSelectedAsync()
+        // Not as part of the work, because closing the window would wait for the answer.
+        if (askToStartNew is null)
+        {
+            _notify(new Notice(NoticeKind.Error, ProblemMessages.Describe(new LibraryException(LibraryProblem.Lost))));
+        }
+        else if (await askToStartNew())
+        {
+            await _libraryWork.RunAsync(() => AddSelectedAsync(mayStartNew: true), Cancel);
+        }
+    }
+
+    // True when nothing was added because the library is gone.
+    private async Task<bool> AddSelectedAsync(bool mayStartNew)
     {
         GameDraft[] drafts = Rows.Where(row => row.IsSelected).Select(row => row.Draft).ToArray();
         if (IsBusy || drafts.Length == 0)
         {
-            return;
+            return false;
         }
 
         _notify(null);
@@ -243,13 +263,18 @@ public sealed partial class AddGamesViewModel : ObservableObject
         try
         {
             Progress<AddProgress> progress = new(ShowAddProgress);
-            AddResult result = await _games.AddAsync(drafts, progress, work.Token);
+            AddResult result = await _games.AddAsync(drafts, progress, work.Token, mayStartNew);
             await CompareWithLibraryAsync();
             _notify(Describe(result, drafts));
         }
         catch (OperationCanceledException) when (work.IsCancellationRequested)
         {
             _notify(new Notice(NoticeKind.Info, "Stopped. No games were added."));
+        }
+        catch (LibraryException e) when (e.Problem is LibraryProblem.Lost)
+        {
+            _log.LogFailure(e, "Adding games");
+            return true;
         }
         catch (Exception e)
         {
@@ -262,6 +287,8 @@ public sealed partial class AddGamesViewModel : ObservableObject
             IsAdding = false;
             End();
         }
+
+        return false;
     }
 
     public async Task EditAsync(GameRow row, GameDraft draft)

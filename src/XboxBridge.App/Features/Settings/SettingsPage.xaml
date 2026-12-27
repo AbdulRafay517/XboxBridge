@@ -114,7 +114,7 @@
                         AutomationProperties.Name="Restart the Xbox app"
                         IsEnabled="{x:Bind XboxApp.IsFound, Mode=OneWay}" />
                 </Grid>
-                <TextBlock Style="{StaticResource Section}" Text="Backups" />
+                <TextBlock x:Name="BackupsTitle" Style="{StaticResource Section}" Text="Backups" />
                 <Grid Style="{StaticResource Card}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -147,6 +147,7 @@
                         IsIndeterminate="{x:Bind ViewModel.IsRestoring, Mode=OneWay}"
                         Visibility="{x:Bind ViewModel.IsRestoring, Mode=OneWay}" />
                     <ItemsControl
+                        x:Name="BackupList"
                         Grid.Row="1"
                         Grid.Column="1"
                         Grid.ColumnSpan="2"

@@ -6,7 +6,9 @@ using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Navigation;
 using XboxBridge.App.Features.GameForm;
 using XboxBridge.App.Shared;
+using XboxBridge.App.Shell;
 using XboxBridge.Core.Games;
+using XboxBridge.Core.XboxLibrary;
 
 namespace XboxBridge.App.Features.AddGames;
 
@@ -54,7 +56,7 @@ public sealed partial class AddGamesPage : Page, IMessagePlace
 
     private async void AddFolder_Click(object sender, RoutedEventArgs e)
     {
-        if (await Dialogs.AskAsync(() => Pickers.PickFolderAsync(XamlRoot)) is { } folder)
+        if (await Dialogs.AskAsync(() => Pickers.PickFolderAsync(XamlRoot, ViewModel.Folders.Tell)) is { } folder)
         {
             await ViewModel.Folders.AddAsync(folder);
         }
@@ -82,11 +84,28 @@ public sealed partial class AddGamesPage : Page, IMessagePlace
 
     private async void AddToXbox_Click(object sender, RoutedEventArgs e)
     {
+        XamlRoot root = XamlRoot; // the user may be on another page by the time there is a question
         string title = ViewModel.SelectedCount == 1 ? "Add 1 game?" : $"Add {ViewModel.SelectedCount} games?";
-        if (await Dialogs.ConfirmAsync(XamlRoot, title, XboxAppNotes.BeforeChange, "Add"))
+        if (await Dialogs.ConfirmAsync(root, title, XboxAppNotes.BeforeChange, "Add"))
         {
-            await ViewModel.AddAsync();
+            await ViewModel.AddAsync(() => AskToStartNewAsync(root));
         }
+    }
+
+    private static async Task<bool> AskToStartNewAsync(XamlRoot root)
+    {
+        ContentDialogResult answer = await Dialogs.ChooseInTurnAsync(
+            root,
+            "Restore your games first?",
+            ProblemMessages.Describe(new LibraryException(LibraryProblem.Lost)),
+            "Restore the backup",
+            "Start a new library");
+        if (answer is ContentDialogResult.Primary)
+        {
+            App.Services.GetRequiredService<MainWindow>().OpenBackups();
+        }
+
+        return answer is ContentDialogResult.Secondary;
     }
 
     // Clicking a row, or pressing Space or Enter on it, ticks it.

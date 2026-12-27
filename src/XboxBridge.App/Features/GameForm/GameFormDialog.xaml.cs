@@ -174,7 +174,7 @@ public sealed partial class GameFormDialog : ContentDialog
 
     private async void Browse_Click(object sender, RoutedEventArgs e)
     {
-        if (await Pickers.PickFileAsync(XamlRoot, ".exe") is { } path)
+        if (await Pickers.PickFileAsync(XamlRoot, ViewModel.Tell, ".exe") is { } path)
         {
             await ViewModel.ChooseExecutableAsync(path);
         }
@@ -229,7 +229,7 @@ public sealed partial class GameFormDialog : ContentDialog
 
     private async void OwnImage_Click(object sender, RoutedEventArgs e)
     {
-        if (await Pickers.PickFileAsync(XamlRoot, ".png", ".jpg", ".jpeg", ".bmp") is { } path)
+        if (await Pickers.PickFileAsync(XamlRoot, ViewModel.Tell, ".png", ".jpg", ".jpeg", ".bmp") is { } path)
         {
             await ViewModel.Covers.ChooseOwnImageAsync(path);
         }

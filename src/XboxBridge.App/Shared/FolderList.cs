@@ -45,6 +45,8 @@ public sealed partial class FolderList(StateStore state, Notify notify, ILogger<
     public Task RemoveAsync(string path) =>
         ChangeAsync(folders => folders.Where(known => !IsSame(known, path)).ToArray());
 
+    public void Tell(Notice notice) => (TellInstead ?? notify)(notice);
+
     private async Task ChangeAsync(Func<IReadOnlyList<string>, IReadOnlyList<string>> change)
     {
         try
@@ -73,8 +75,6 @@ public sealed partial class FolderList(StateStore state, Notify notify, ILogger<
         log.LogFailure(e, action);
         Tell(new Notice(NoticeKind.Error, ProblemMessages.Describe(e)));
     }
-
-    private void Tell(Notice notice) => (TellInstead ?? notify)(notice);
 
     private static bool IsSame(string first, string second) => first.Equals(second, StringComparison.OrdinalIgnoreCase);
 }

@@ -29,8 +29,9 @@ public sealed class GameLibraryService(
     // so the next scan matches the game automatically again.
     public void SaveLink(GameDraft draft) => state.Update(current => WithLink(current, draft));
 
+    // Only with mayStartNew does it replace a library that is blank or missing while the newest backup holds games.
     public async Task<AddResult> AddAsync(
-        IReadOnlyList<GameDraft> drafts, IProgress<AddProgress>? progress, CancellationToken ct)
+        IReadOnlyList<GameDraft> drafts, IProgress<AddProgress>? progress, CancellationToken ct, bool mayStartNew = false)
     {
         foreach (GameDraft draft in drafts)
         {
@@ -43,7 +44,8 @@ public sealed class GameLibraryService(
 
         GameDraft[] chosen = [.. drafts]; // the caller's list may change while we work
         AddResult result = new(0, [], []);
-        await RunAsync(async () => result = await AddNewAsync(chosen, progress, ct).ConfigureAwait(false), ct)
+        await RunAsync(
+            async () => result = await AddNewAsync(chosen, progress, mayStartNew, ct).ConfigureAwait(false), ct)
             .ConfigureAwait(false);
         return result;
     }
@@ -57,7 +59,7 @@ public sealed class GameLibraryService(
     public Task RemoveAsync(Guid id, CancellationToken ct) => RunAsync(() => RemoveOursAsync(id, ct), ct);
 
     private async Task<AddResult> AddNewAsync(
-        GameDraft[] drafts, IProgress<AddProgress>? progress, CancellationToken ct)
+        GameDraft[] drafts, IProgress<AddProgress>? progress, bool mayStartNew, CancellationToken ct)
     {
         if (state.IsReadOnly)
         {
@@ -67,7 +69,7 @@ public sealed class GameLibraryService(
         // Before saving covers: creating their folder would make the Xbox app look installed.
         library.RequireXboxApp();
 
-        IReadOnlyList<LibraryEntry>? entries = ReadEntries();
+        IReadOnlyList<LibraryEntry>? entries = ReadEntries(mayBeNew: mayStartNew);
         HashSet<string> known = (entries ?? []).Select(KeyOf).ToHashSet();
         ILookup<bool, GameDraft> isNew = drafts.ToLookup(draft => known.Add(KeyOf(draft)));
         GameDraft[] accepted = isNew[true].ToArray();
@@ -94,7 +96,8 @@ public sealed class GameLibraryService(
 
             HashSet<Guid> late = [];
             DateTimeOffset now = time.GetUtcNow();
-            await library.ApplyAsync(document => late = AddMissing(document, games, now), ct).ConfigureAwait(false);
+            await library.ApplyAsync(document => late = AddMissing(document, games, now), ct, mayStartNew)
+                .ConfigureAwait(false);
 
             return new AddResult(
                 games.Length - late.Count,
@@ -288,11 +291,11 @@ public sealed class GameLibraryService(
         ct);
 
     // Null when the Xbox app holds the file; the read after closing it decides.
-    private IReadOnlyList<LibraryEntry>? ReadEntries()
+    private IReadOnlyList<LibraryEntry>? ReadEntries(bool mayBeNew = true)
     {
         try
         {
-            return library.Read().Entries;
+            return library.Read(mayBeNew).Entries;
         }
         catch (LibraryException e) when (e.Problem is LibraryProblem.CannotRead)
         {

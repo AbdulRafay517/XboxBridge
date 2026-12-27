@@ -19,6 +19,8 @@ public sealed class SharedTests
 
         CollectionAssert.AllItemsAreUnique(messages);
         CollectionAssert.DoesNotContain(messages, ProblemMessages.Unknown);
+        Assert.Contains(
+            "in Settings, under Backups", ProblemMessages.Describe(new LibraryException(LibraryProblem.Damaged)));
         Assert.AreEqual(
             "The Xbox app overwrote the change. If you're in Xbox mode, try again from the desktop.",
             ProblemMessages.Describe(new LibraryException(LibraryProblem.ChangesLost)));

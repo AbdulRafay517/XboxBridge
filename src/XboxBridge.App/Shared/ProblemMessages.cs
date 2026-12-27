@@ -32,6 +32,10 @@ public static class ProblemMessages
     {
         LibraryProblem.UnsupportedFormat =>
             "The Xbox app's library is in a format XboxBridge does not know, so nothing was changed. Install the newest version of XboxBridge.",
+        LibraryProblem.Damaged =>
+            "The Xbox app's library file is damaged. To get your games back, restore a backup in Settings, under Backups.",
+        LibraryProblem.Lost =>
+            "The Xbox app's library is empty, but your newest backup has games in it. You can restore the backup in Settings, or start a new library.",
         LibraryProblem.AddedGamesDisabled =>
             "Added games are switched off in the Xbox app. Switch them on in the Xbox app's settings, then try again.",
         LibraryProblem.XboxAppMissing =>

@@ -5,6 +5,12 @@ public sealed record LibraryEntry(Guid Id, string Title, string ExecutablePath, 
 public enum LibraryProblem
 {
     UnsupportedFormat,
+
+    // Not even JSON, as after an interrupted save.
+    Damaged,
+
+    // Blank or missing, although the newest backup holds games.
+    Lost,
     AddedGamesDisabled,
     XboxAppMissing,
     XboxAppWouldNotClose,

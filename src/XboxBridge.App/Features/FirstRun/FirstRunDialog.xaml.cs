@@ -49,7 +49,7 @@ public sealed partial class FirstRunDialog : ContentDialog
         ShowMessage(null);
         try
         {
-            if (await Pickers.PickFolderAsync(XamlRoot) is { } folder)
+            if (await Pickers.PickFolderAsync(XamlRoot, _folders.Tell) is { } folder)
             {
                 await _folders.AddAsync(folder);
             }
