@@ -72,4 +72,42 @@ public sealed class GameMatcherTests
     [TestMethod]
     public void EmptyResults_HaveNoBest() =>
         AssertDecision(new("Prey", null, false), null, false);
+
+    [TestMethod]
+    [DataRow("Need For Speed II SE", "Need for Speed II: Special Edition")]
+    [DataRow("Fallout 3 GOTY", "Fallout 3: Game of the Year Edition")]
+    [DataRow("Fallout 3 GOTY", "Fallout 3 - Game of the Year")]
+    [DataRow("Fable DE", "Fable: Definitive Edition")]
+    [DataRow("Baldur's Gate EE", "Baldur's Gate: Enhanced Edition")]
+    [DataRow("Braid CE", "Braid Collector's Edition")]
+    [DataRow("Braid CE", "Braid Complete Edition")]
+    public void EditionAbbreviation_FindsThatEdition(string folder, string title) =>
+        AssertDecision(new(folder, null, false), 2, true,
+            Grid(1, folder[..folder.LastIndexOf(' ')], 1997), Grid(2, title, 1998));
+
+    [TestMethod]
+    public void EditionAbbreviation_WithoutThatEdition_IsNotConfident() =>
+        AssertDecision(TitleCleaner.Clean("WATCH DOGS SE"), 1, false, Grid(1, "Watch Dogs"));
+
+    [TestMethod]
+    public void EditionAbbreviation_WithTwoSuchEditions_IsNotConfident() =>
+        AssertDecision(new("Braid CE", null, false), 1, false,
+            Grid(1, "Braid Collector's Edition"), Grid(2, "Braid Complete Edition"));
+
+    [TestMethod]
+    public void EditionAbbreviation_FollowsTheYearRule() =>
+        AssertDecision(new("Braid SE", 2008, false), 1, false, Grid(1, "Braid Special Edition", 2010));
+
+    [TestMethod]
+    public void TitleReallyEndingInSe_MatchesDirectly() =>
+        AssertDecision(new("Rally SE", null, false), 2, true, Grid(1, "Rally Special Edition"), Grid(2, "Rally SE"));
+
+    [TestMethod]
+    [DataRow("Braid se", "Braid Special Edition")] // only upper case
+    [DataRow("SE Braid", "Special Edition Braid")] // only the last word
+    [DataRow("SE", "Special Edition")] // never the whole title
+    [DataRow("- SE", "Special Edition")]
+    [DataRow("BraidSE", "Braid Special Edition")]
+    public void OtherUsesOfTheLetters_AreNotExpanded(string text, string title) =>
+        AssertDecision(new(text, null, false), 1, false, Grid(1, "Something"), Grid(2, title));
 }
