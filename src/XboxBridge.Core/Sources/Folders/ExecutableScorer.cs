@@ -5,6 +5,8 @@ namespace XboxBridge.Core.Sources.Folders;
 
 public static partial class ExecutableScorer
 {
+    internal const int Launcher = 0;
+
     private const int NotAGame = -1;
     private const int Base = 50;
     private const int SameName = 40;
@@ -16,64 +18,94 @@ public static partial class ExecutableScorer
 
     private static readonly string[] RomanNumerals = ["II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
     private static readonly string[] CopyFolders = ["nodvd", "backup", "original", "crack"];
-    private static readonly string[] BinaryFolders = ["bin", "bin64", "x64", "win64", "binaries", "system"];
+    private static readonly string[] BinaryFolders =
+        ["bin", "bin32", "bin64", "x64", "x86", "win32", "win64", "binaries", "system"];
+    private static readonly string[] JunkParts = ["unins", "config", "crash", "updat", "setup", "redist", "bootstrapper"];
+    private static readonly string[] CrashTools = ["crashhandler", "crashreport", "crashpad", "crashsender"];
 
     public static int Score(string gameFolder, string exePath, string? productName)
     {
-        string folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(gameFolder));
-        string[] folderWords = Words(Bracketed().Replace(folderName, " "));
-        string[] exeWords = Words(Path.GetFileNameWithoutExtension(exePath));
+        string folderName = FolderName(gameFolder);
+        string[] folderWords = FolderWords(folderName);
+        string[] exeWords = ExeWords(exePath);
         string[] folders = Path.GetRelativePath(gameFolder, exePath)
             .Split(Path.DirectorySeparatorChar)[..^1];
         string folder = string.Concat(folderWords);
-        string exe = string.Concat(exeWords);
-        string acronym = Acronym(folderWords);
-        bool isSameName = exe.Length > 0 && (exe == folder || exe == acronym);
+        bool isSameName = IsSameName(exeWords, folderWords);
 
-        if (folders.Any(IsJunkFolder) || (!isSameName && exeWords.Any(IsJunkWord)))
+        if (folders.Any(IsJunkFolder) || (!isSameName && IsJunkName(exeWords, folder)))
         {
             return NotAGame;
         }
 
-        int score = Base;
-        if (isSameName)
+        // Below every other candidate, whatever its name or place.
+        if (!isSameName && IsLauncherName(exeWords, folder))
         {
-            score += SameName;
-        }
-        else if (exe.Length >= 3 && exeWords.All(folderWords.Contains))
-        {
-            score += NameWithinFolderName;
-        }
-        else if (StartsAlike(exe, folder, 4) || StartsAlike(exe, acronym, 3))
-        {
-            score += SimilarStart;
+            return Launcher;
         }
 
-        if (folders.Any(IsCopyFolder))
-        {
-            score += Copy;
-        }
-        else if (folders.All(IsBinaryFolder))
-        {
-            score += InRootOrBin;
-        }
-
-        return ResemblesFolder(productName, folderName) ? score + SameProductName : score;
+        int product = ResemblesFolder(productName, folderName) ? SameProductName : 0;
+        return Base + NameScore(exeWords, folderWords) + LocationScore(folders) + product;
     }
 
+    internal static bool IsRelated(string gameFolder, string exePath, string? productName)
+    {
+        string folderName = FolderName(gameFolder);
+        return NameScore(ExeWords(exePath), FolderWords(folderName)) > 0
+            || ResemblesFolder(productName, folderName);
+    }
+
+    // Only edition, version and bracketed or plain year noise may be missing from the name.
     internal static bool ResemblesFolder(string? name, string folderName)
     {
-        string[] words = Words(name ?? "");
-        string[] folderWords = Words(Bracketed().Replace(folderName, " "));
-        string joined = string.Concat(words);
+        string joined = string.Concat(Words(name ?? ""));
+        string withoutNoise = Noise().Replace(folderName.Replace('_', ' '), " ");
         return joined.Length > 0
-            && (joined == string.Concat(folderWords)
-                || joined == Acronym(folderWords)
-                || (words.Length > 1 && folderWords.Take(words.Length).SequenceEqual(words)));
+            && (joined == string.Concat(FolderWords(folderName)) || joined == string.Concat(FolderWords(withoutNoise)));
     }
 
     internal static bool IsBinaryFolder(string name) =>
         BinaryFolders.Contains(name, StringComparer.OrdinalIgnoreCase);
+
+    private static string FolderName(string folder) => Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+
+    private static string[] FolderWords(string folderName) => Words(Bracketed().Replace(folderName, " "));
+
+    private static string[] ExeWords(string exePath) => Words(Path.GetFileNameWithoutExtension(exePath));
+
+    private static bool IsSameName(string[] exeWords, string[] folderWords)
+    {
+        string exe = string.Concat(exeWords);
+        return exe.Length > 0 && (exe == string.Concat(folderWords) || exe == Acronym(folderWords));
+    }
+
+    private static int NameScore(string[] exeWords, string[] folderWords)
+    {
+        string exe = string.Concat(exeWords);
+        if (IsSameName(exeWords, folderWords))
+        {
+            return SameName;
+        }
+
+        if (exe.Length >= 3 && exeWords.All(folderWords.Contains))
+        {
+            return NameWithinFolderName;
+        }
+
+        return StartsAlike(exe, string.Concat(folderWords), 4) || StartsAlike(exe, Acronym(folderWords), 3)
+            ? SimilarStart
+            : 0;
+    }
+
+    private static int LocationScore(string[] folders)
+    {
+        if (folders.Any(IsCopyFolder))
+        {
+            return Copy;
+        }
+
+        return folders.All(IsBinaryFolder) ? InRootOrBin : 0;
+    }
 
     private static bool IsJunkFolder(string name)
     {
@@ -87,14 +119,17 @@ public static partial class ExecutableScorer
         return CopyFolders.Any(joined.Contains);
     }
 
-    private static bool IsJunkWord(string word) =>
-        word.StartsWith("unins", StringComparison.Ordinal)
-        || word.StartsWith("config", StringComparison.Ordinal)
-        || word.StartsWith("crash", StringComparison.Ordinal)
-        || word.StartsWith("updat", StringComparison.Ordinal)
-        || word.EndsWith("setup", StringComparison.Ordinal)
-        || word.EndsWith("redist", StringComparison.Ordinal)
-        || word is "launcher" or "bootstrapper";
+    // A word the game's own folder uses, such as "crash" in Crash Bandicoot, is not junk there.
+    // Crash tools are matched across words: CrashReportClient, crash_handler.
+    private static bool IsJunkName(string[] exeWords, string folder)
+    {
+        string exe = string.Concat(exeWords);
+        return JunkParts.Any(junk => !folder.Contains(junk) && exeWords.Any(word => word.Contains(junk)))
+            || CrashTools.Any(tool => !folder.Contains(tool) && exe.Contains(tool));
+    }
+
+    private static bool IsLauncherName(string[] exeWords, string folder) =>
+        !folder.Contains("launcher") && exeWords.Any(word => word.Contains("launcher"));
 
     private static bool StartsAlike(string first, string second, int minimum) =>
         Math.Min(first.Length, second.Length) >= minimum
@@ -117,4 +152,9 @@ public static partial class ExecutableScorer
 
     [GeneratedRegex(@"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}")]
     private static partial Regex Bracketed();
+
+    [GeneratedRegex(
+        @"\b(?:(?:black|gold|deluxe|digital deluxe|definitive|complete|ultimate|special|enhanced|anniversary|premium|legendary|collector'?s|game of the year) edition|remastered|repack|goty|v\d+(?:\.\d+)*|\d+(?:\.\d+){2,}|19[89]\d|20[0-3]\d)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Noise();
 }

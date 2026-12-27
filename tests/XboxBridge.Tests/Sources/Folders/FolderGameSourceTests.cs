@@ -125,7 +125,8 @@ public sealed class FolderGameSourceTests
     public void Scan_FolderWithOnlyInstallers_IsNotListed()
     {
         AddGames("Tools", "setup.exe", "unins000.exe", @"_Redist\vcredist_x64.exe", @"Support\helper.exe",
-            "UnityCrashHandler64.exe", "GameLauncher.exe", "Updater.exe");
+            "UnityCrashHandler64.exe", "unitycrashhandler32.exe", "Updater.exe", "autoupdater.exe", "config.exe",
+            "SetupLauncher.exe");
 
         Assert.IsEmpty(Scan());
     }
@@ -159,6 +160,139 @@ public sealed class FolderGameSourceTests
         AddGames("Portal", "portal.exe");
 
         CollectionAssert.AreEquivalent(new[] { Nfs2, "Portal" }, Scan().Select(game => game.SuggestedName).ToArray());
+    }
+
+    [TestMethod]
+    public void Scan_StrayToolInRoot_StillListsSubfolders()
+    {
+        Add("7z.exe");
+        AddGames(Nfs2, "nfs2se.exe");
+        AddGames("Portal", "portal.exe");
+
+        CollectionAssert.AreEquivalent(new[] { Nfs2, "Portal" }, Scan().Select(game => game.SuggestedName).ToArray());
+    }
+
+    [TestMethod]
+    public void Scan_NoSubfolderGame_FallsBackToTheChosenFolder()
+    {
+        Add("hl2.exe");
+        Add(@"maps\readme.txt");
+
+        Assert.AreEqual(_root, Scan().Single().Folder);
+    }
+
+    [TestMethod]
+    [DataRow("bin")]
+    [DataRow("bin32")]
+    [DataRow("bin64")]
+    [DataRow("x64")]
+    [DataRow("x86")]
+    [DataRow("Win32")]
+    [DataRow("Win64")]
+    [DataRow("Binaries")]
+    [DataRow("system")]
+    public void Scan_BinaryFolderIsNeverASubfolderGame(string binaryFolder)
+    {
+        Add(Path.Combine(binaryFolder, "game.exe"));
+
+        ScannedGame game = Scan().Single();
+
+        Assert.AreEqual(_root, game.Folder);
+        Assert.AreEqual(Path.Combine(binaryFolder, "game.exe"), Relative(game).Single());
+    }
+
+    [TestMethod]
+    [DataRow("CrashBandicoot4.exe", "CrashReportClient.exe")]
+    [DataRow("CrashBandicoot4.exe", "UnityCrashHandler64.exe")]
+    [DataRow("crashbandicoot4.exe", "unitycrashhandler64.exe")]
+    public void Scan_JunkWordFromTheFolderName_IsIgnored(string executable, string crashTool)
+    {
+        AddGames("Crash Bandicoot 4 - It's About Time", executable, crashTool);
+
+        Assert.AreEqual(executable, Relative(Scan().Single()).Single());
+    }
+
+    [TestMethod]
+    public void Scan_UnrelatedTopPick_IsAmbiguous()
+    {
+        AddGames("ドラゴンクエスト", "modtool.exe", @"game\dq.exe");
+
+        Assert.IsTrue(Scan().Single().IsAmbiguous);
+    }
+
+    [TestMethod]
+    [DataRow("Launcher.exe")]
+    [DataRow("gamelauncher.exe")]
+    public void Scan_LauncherOnly_IsListedAsAmbiguous(string launcher)
+    {
+        AddGames("Portal", launcher, "unins000.exe");
+
+        ScannedGame game = Scan().Single();
+
+        Assert.AreEqual(launcher, Relative(game).Single());
+        Assert.IsTrue(game.IsAmbiguous);
+    }
+
+    [TestMethod]
+    public void Scan_LauncherRanksBelowAnyOtherCandidate()
+    {
+        AddGames("Portal", "PortalLauncher.exe", @"Backup\tool.exe");
+
+        CollectionAssert.AreEqual(new[] { @"Backup\tool.exe", "PortalLauncher.exe" }, Relative(Scan().Single()));
+    }
+
+    [TestMethod]
+    [DataRow("Grand Theft Auto V", "Grand Theft Auto", false)]
+    [DataRow("Need For Speed Most Wanted (2005) Black Edition Remastered", "Need For Speed", false)]
+    [DataRow("Need For Speed II SE", "NFS2SE", false)]
+    [DataRow("Cyberpunk 2077", "Cyberpunk", false)]
+    [DataRow("Need For Speed Most Wanted (2005) Black Edition Remastered", "Need for Speed™ Most Wanted", true)]
+    [DataRow("Prey 2017 v1.2.3 Digital Deluxe Edition Repack", "Prey", true)]
+    [DataRow("Skyrim_GOTY_v2", "Skyrim", true)]
+    public void Scan_ProductNameMustKeepTheFolderName(string folder, string productName, bool isUsed)
+    {
+        AddGames(folder, "game.exe");
+
+        Assert.AreEqual(isUsed ? productName : folder, Scan(_ => productName).Single().SuggestedName);
+    }
+
+    [TestMethod]
+    [DataRow(FileAttributes.Hidden)]
+    [DataRow(FileAttributes.System)]
+    public void Scan_SkipsHiddenAndSystemFolders(FileAttributes attribute)
+    {
+        AddGames("Portal", "portal.exe", @"cache\portal2.exe");
+        AddGames("$Recycle.Bin", "deleted.exe");
+        foreach (string folder in new[] { "$Recycle.Bin", @"Portal\cache" })
+        {
+            new DirectoryInfo(Path.Combine(_root, folder)).Attributes |= attribute;
+        }
+
+        CollectionAssert.AreEqual(new[] { "portal.exe" }, Relative(Scan().Single()));
+    }
+
+    [TestMethod]
+    public async Task Find_OverlappingChosenFolders_ReturnEachGameOnce()
+    {
+        AddGames("Portal", "portal.exe");
+        AddGames("Prey", "prey.exe");
+        FolderGameSource source = Source(null, _root, Path.Combine(_root, "Portal") + @"\", _root.ToUpperInvariant());
+
+        IReadOnlyList<ScannedGame> games = await source.FindAsync(CancellationToken.None);
+
+        CollectionAssert.AreEqual(new[] { "Portal", "Prey" }, games.Select(game => game.SuggestedName).ToArray());
+    }
+
+    [TestMethod]
+    public void FromExecutable_UnrealLayout_FindsTheTopGameFolder()
+    {
+        Add(@"Hades\Hades.exe");
+        string executable = Add(@"Hades\Proj\Binaries\Win64\Hades-Win64-Shipping.exe");
+
+        ScannedGame game = Source().FromExecutable(executable);
+
+        Assert.AreEqual(Path.Combine(_root, "Hades"), game.Folder);
+        Assert.AreEqual(executable, game.Executables.Single().Path);
     }
 
     [TestMethod]

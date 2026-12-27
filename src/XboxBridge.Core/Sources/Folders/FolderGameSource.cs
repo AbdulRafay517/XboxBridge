@@ -16,7 +16,10 @@ public sealed class FolderGameSource(
 
     public Task<IReadOnlyList<ScannedGame>> FindAsync(CancellationToken ct) =>
         Task.Run<IReadOnlyList<ScannedGame>>(
-            () => folders().SelectMany(folder => ScanFolder(folder, ct)).ToArray(),
+            () => folders()
+                .SelectMany(folder => ScanFolder(folder, ct))
+                .DistinctBy(game => game.Folder, StringComparer.OrdinalIgnoreCase)
+                .ToArray(),
             ct);
 
     public IReadOnlyList<ScannedGame> ScanFolder(string root, CancellationToken ct)
@@ -26,30 +29,67 @@ public sealed class FolderGameSource(
             return [];
         }
 
-        bool isGame = Directory.EnumerateFiles(root, "*", Options(recurse: false))
-            .Any(file => IsExecutable(file)
-                && (Path.GetFileName(file).StartsWith("unins", StringComparison.OrdinalIgnoreCase)
-                    || ExecutableScorer.Score(root, file, null) >= 0));
-        IEnumerable<string> candidates = isGame
-            ? [root]
-            : Directory.EnumerateDirectories(root, "*", Options(recurse: false))
-                .Order(StringComparer.OrdinalIgnoreCase);
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        if (HoldsOwnGame(root, ct))
+        {
+            return ScanGames([root], ct);
+        }
 
-        return candidates.Select(folder => ScanGame(folder, ct)).OfType<ScannedGame>().ToArray();
+        IEnumerable<string> subfolders = Directory.EnumerateDirectories(root, "*", Options(recurse: false))
+            .Where(folder => !ExecutableScorer.IsBinaryFolder(Path.GetFileName(folder)))
+            .Order(StringComparer.OrdinalIgnoreCase);
+        ScannedGame[] games = ScanGames(subfolders, ct);
+        return games.Length > 0 ? games : ScanGames([root], ct);
     }
 
     public ScannedGame FromExecutable(string exePath)
     {
         DirectoryInfo folder = new FileInfo(exePath).Directory!;
+        bool isInBinaryFolder = false;
         while (ExecutableScorer.IsBinaryFolder(folder.Name) && folder.Parent is { } parent)
         {
             folder = parent;
+            isInBinaryFolder = true;
+        }
+
+        // Unreal keeps Binaries one level below the game: Game\Project\Binaries\Win64.
+        if (isInBinaryFolder && folder.Parent is { } top && HoldsRelatedExecutable(top.FullName, CancellationToken.None))
+        {
+            folder = top;
         }
 
         string? productName = readProductName(exePath);
         ExecutableCandidate picked = new(exePath, ExecutableScorer.Score(folder.FullName, exePath, productName));
         return new ScannedGame(folder.FullName, SuggestName(folder.FullName, productName), [picked], false);
     }
+
+    private bool HoldsOwnGame(string folder, CancellationToken ct) =>
+        Directory.EnumerateFiles(folder, "unins*.exe", Options(recurse: false)).Any()
+        || HoldsRelatedExecutable(folder, ct);
+
+    private bool HoldsRelatedExecutable(string folder, CancellationToken ct)
+    {
+        foreach (string file in Directory.EnumerateFiles(folder, "*", Options(recurse: false)))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!IsExecutable(file))
+            {
+                continue;
+            }
+
+            string? productName = readProductName(file);
+            if (ExecutableScorer.Score(folder, file, productName) >= 0
+                && ExecutableScorer.IsRelated(folder, file, productName))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private ScannedGame[] ScanGames(IEnumerable<string> gameFolders, CancellationToken ct) =>
+        gameFolders.Select(folder => ScanGame(folder, ct)).OfType<ScannedGame>().ToArray();
 
     private ScannedGame? ScanGame(string folder, CancellationToken ct)
     {
@@ -81,9 +121,19 @@ public sealed class FolderGameSource(
             .ThenBy(item => item.Candidate.Path, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         ExecutableCandidate[] executables = ranked.Select(item => item.Candidate).ToArray();
-        bool isAmbiguous = executables.Length > 1 && executables[0].Score - executables[1].Score < ClearLead;
-        return new ScannedGame(folder, SuggestName(folder, ranked[0].ProductName), executables, isAmbiguous);
+        string? topProductName = ranked[0].ProductName;
+        return new ScannedGame(
+            folder,
+            SuggestName(folder, topProductName),
+            executables,
+            IsAmbiguous(folder, executables, topProductName));
     }
+
+    private static bool IsAmbiguous(string folder, ExecutableCandidate[] ranked, string? topProductName) =>
+        ranked[0].Score == ExecutableScorer.Launcher
+        || (ranked.Length > 1
+            && (ranked[0].Score - ranked[1].Score < ClearLead
+                || !ExecutableScorer.IsRelated(folder, ranked[0].Path, topProductName)));
 
     private static string SuggestName(string folder, string? productName)
     {
@@ -104,6 +154,6 @@ public sealed class FolderGameSource(
         IgnoreInaccessible = true,
         RecurseSubdirectories = recurse,
         MaxRecursionDepth = 5,
-        AttributesToSkip = FileAttributes.ReparsePoint,
+        AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System,
     };
 }
