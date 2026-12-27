@@ -9,6 +9,7 @@ public enum LibraryProblem
     XboxAppMissing,
     XboxAppWouldNotClose,
     ChangesLost,
+    CannotRead,
     CannotWrite,
 }
 

@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Text;
-using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
 namespace XboxBridge.Core.XboxLibrary;
@@ -17,40 +15,45 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
     private const string BackupExtension = ".manifest";
     private const string BackupTimeFormat = "yyyyMMdd'T'HHmmssfffffff'Z'";
 
-    private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
-
     private readonly SemaphoreSlim _gate = new(1);
 
     private sealed record Replacement(byte[] Content, IReadOnlyList<LibraryEntry> Entries);
 
-    public LibraryDocument Read() => Parse(ReadFile(paths.ManifestFile));
+    private sealed class Progress
+    {
+        // The newest bytes known to hold a valid library.
+        public byte[]? LastGood { get; set; }
 
-    // The change may run twice, on a file that may already hold its first result, so it must not generate IDs.
+        public Replacement? Written { get; set; }
+
+        public bool IsBackedUp { get; set; }
+
+        public bool ShouldReopen { get; set; }
+    }
+
+    public LibraryDocument Read() => LibraryFile.Parse(LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotRead));
+
+    // The change may run twice and see its own earlier result: add only if absent, remove only if present,
+    // and do not generate IDs in it.
     public Task ApplyAsync(Action<LibraryDocument> change, CancellationToken ct)
     {
-        return ReplaceAsync(current => Parse(current), Build, ct);
+        return ReplaceAsync(current => LibraryFile.Parse(current), Build, ct);
 
         Replacement Build(byte[]? current)
         {
-            LibraryDocument document = Parse(current);
+            LibraryDocument document = LibraryFile.Parse(current);
             change(document);
-            return new Replacement(StrictUtf8.GetBytes(document.ToJson()), document.Entries);
+            return new Replacement(LibraryFile.ToBytes(document), document.Entries);
         }
     }
 
-    public IReadOnlyList<LibraryBackup> Backups() => Io(() =>
-        !Directory.Exists(paths.BackupsFolder)
-            ? []
-            : Directory.EnumerateFiles(paths.BackupsFolder)
-                .Select(ToBackup)
-                .OfType<LibraryBackup>()
-                .OrderByDescending(backup => backup.TakenAt)
-                .ToArray());
+    public IReadOnlyList<LibraryBackup> Backups() => FindBackups(LibraryProblem.CannotRead);
 
     public RestorePreview Preview(LibraryBackup backup)
     {
         IReadOnlyList<LibraryEntry> restored = ReadBackup(backup).Entries;
-        IReadOnlyList<LibraryEntry> current = ReplaceableEntries(ReadFile(paths.ManifestFile));
+        IReadOnlyList<LibraryEntry> current =
+            ReplaceableEntries(LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotRead));
         return new RestorePreview(
             restored.ExceptBy(current.Select(entry => entry.Id), entry => entry.Id).ToArray(),
             current.ExceptBy(restored.Select(entry => entry.Id), entry => entry.Id).ToArray());
@@ -77,15 +80,19 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            CheckBeforeClosing(check);
-            bool wasRunning = xbox.IsRunning;
+            Progress progress = new() { LastGood = ReadBeforeClosing(check) };
             try
             {
-                await CloseAndReplaceAsync(build, ct).ConfigureAwait(false);
+                await ReplaceWithRetryAsync(build, progress, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                await KeepLastGoodAsync(progress).ConfigureAwait(false);
+                throw;
             }
             finally
             {
-                if (wasRunning)
+                if (progress.ShouldReopen)
                 {
                     Reopen();
                 }
@@ -97,45 +104,113 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
         }
     }
 
-    private async Task CloseAndReplaceAsync(Func<byte[]?, Replacement> build, CancellationToken ct)
+    private async Task ReplaceWithRetryAsync(
+        Func<byte[]?, Replacement> build, Progress progress, CancellationToken ct)
     {
-        bool isBackedUp = false;
         for (int attempt = 1; attempt <= Attempts; attempt++)
         {
-            if (!await xbox.CloseAsync(ct).ConfigureAwait(false))
+            // Once we have written, stopping halfway would leave the library in an unknown state.
+            CancellationToken token = progress.Written is null ? ct : CancellationToken.None;
+            if (await TryReplaceAsync(build, progress, token).ConfigureAwait(false))
             {
-                throw new LibraryException(LibraryProblem.XboxAppWouldNotClose);
-            }
-
-            byte[]? current = ReadFile(paths.ManifestFile);
-            Replacement replacement = build(current);
-
-            // From here on, stopping halfway would leave the library in an unknown state.
-            ct.ThrowIfCancellationRequested();
-            ct = CancellationToken.None;
-
-            if (current is not null && !isBackedUp)
-            {
-                BackUp(current);
-                isBackedUp = true;
-            }
-
-            WriteFile(paths.ManifestFile, replacement.Content);
-            if (xbox.IsRunning && !await xbox.CloseAsync(ct).ConfigureAwait(false))
-            {
-                log.LogWarning("The Xbox app restarted during the write and would not close again");
-            }
-
-            if (IsSaved(replacement.Entries))
-            {
-                log.LogInformation("Saved the Xbox library with {EntryCount} entries", replacement.Entries.Count);
                 return;
             }
 
-            log.LogWarning("The Xbox library lost the changes on attempt {Attempt}", attempt);
+            log.LogWarning("The Xbox library changed under us on attempt {Attempt}", attempt);
         }
 
         throw new LibraryException(LibraryProblem.ChangesLost);
+    }
+
+    private async Task<bool> TryReplaceAsync(
+        Func<byte[]?, Replacement> build, Progress progress, CancellationToken ct)
+    {
+        await CloseAsync(progress, ct).ConfigureAwait(false);
+
+        byte[]? onDisk = LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotWrite);
+        byte[]? current = onDisk;
+        if (LibraryFile.IsDamaged(onDisk) && progress.LastGood is not null)
+        {
+            log.LogWarning("Closing the Xbox app damaged its library; continuing from the last good copy");
+            current = progress.LastGood;
+        }
+
+        // Our own write already holds the change.
+        Replacement replacement = progress.Written is { } written && ReferenceEquals(current, written.Content)
+            ? written
+            : build(current);
+        if (!LibraryFile.IsDamaged(current))
+        {
+            progress.LastGood = current;
+        }
+
+        ct.ThrowIfCancellationRequested();
+        if (current is not null && !progress.IsBackedUp)
+        {
+            await BackUpAsync(current).ConfigureAwait(false);
+            progress.IsBackedUp = true;
+        }
+
+        if (!await LibraryFile.WriteAsync(
+            paths.ManifestFile, replacement.Content, () => IsUntouched(onDisk), time, log).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        progress.Written = replacement;
+        progress.LastGood = replacement.Content;
+        if (xbox.IsRunning)
+        {
+            await CloseAsync(progress, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        if (!IsSaved(replacement.Entries))
+        {
+            return false;
+        }
+
+        log.LogInformation("Saved the Xbox library with {EntryCount} entries", replacement.Entries.Count);
+        return true;
+    }
+
+    private async Task CloseAsync(Progress progress, CancellationToken ct)
+    {
+        switch (await xbox.CloseAsync(ct).ConfigureAwait(false))
+        {
+            case CloseResult.Closed:
+                progress.ShouldReopen = true;
+                break;
+            case CloseResult.WouldNotClose:
+                progress.ShouldReopen = false; // it is still open
+                throw new LibraryException(LibraryProblem.XboxAppWouldNotClose);
+        }
+    }
+
+    private bool IsUntouched(byte[]? expected) =>
+        !xbox.IsRunning
+        && LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotWrite).AsSpan().SequenceEqual(expected);
+
+    // When we stop without writing, a library damaged by the close must still be restorable.
+    private async Task KeepLastGoodAsync(Progress progress)
+    {
+        if (progress.IsBackedUp || progress.LastGood is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (LibraryFile.IsDamaged(LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotRead)))
+            {
+                log.LogWarning("The Xbox library is damaged; backing up the last good copy");
+                await BackUpAsync(progress.LastGood).ConfigureAwait(false);
+            }
+        }
+        catch (LibraryException e)
+        {
+            log.LogWarning("Could not back up the last good library: {Problem}", e.Problem);
+            log.LogDebug(e, "Backing up the last good library failed");
+        }
     }
 
     private void RequireXboxApp()
@@ -146,21 +221,22 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
         }
     }
 
-    private void CheckBeforeClosing(Action<byte[]?> check)
+    private byte[]? ReadBeforeClosing(Action<byte[]?> check)
     {
         byte[]? current;
         try
         {
-            current = ReadFile(paths.ManifestFile);
+            current = LibraryFile.Read(paths.ManifestFile, LibraryProblem.CannotRead);
         }
         catch (LibraryException e)
         {
             // The Xbox app itself may hold the file; the read after closing decides.
             log.LogDebug(e, "Could not read the Xbox library before closing the Xbox app");
-            return;
+            return null;
         }
 
         check(current);
+        return LibraryFile.IsDamaged(current) ? null : current;
     }
 
     // The Xbox app may write the same entries back in another order.
@@ -192,14 +268,14 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
         }
     }
 
-    private void BackUp(byte[] content)
+    private async Task BackUpAsync(byte[] content)
     {
         // Two backups at the same instant still need their own names, in the order they were made.
         DateTimeOffset now = time.GetUtcNow();
-        LibraryBackup? sameInstant = Backups()
+        LibraryBackup? sameInstant = FindBackups(LibraryProblem.CannotWrite)
             .FirstOrDefault(backup => backup.TakenAt >= now && backup.TakenAt < now.AddSeconds(1));
         string file = BackupFile(sameInstant?.TakenAt.AddTicks(1) ?? now);
-        WriteFile(file, content);
+        await LibraryFile.WriteAsync(file, content, () => true, time, log).ConfigureAwait(false);
         Prune(file);
     }
 
@@ -208,9 +284,11 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
     {
         try
         {
-            foreach (LibraryBackup old in Backups().Where(backup => backup.File != newBackup).Skip(KeptBackups - 1))
+            foreach (LibraryBackup old in FindBackups(LibraryProblem.CannotWrite)
+                .Where(backup => backup.File != newBackup)
+                .Skip(KeptBackups - 1))
             {
-                Io(() =>
+                LibraryFile.Guard(LibraryProblem.CannotWrite, () =>
                 {
                     File.Delete(old.File);
                     return true;
@@ -223,6 +301,15 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
             log.LogDebug(e, "Deleting old backups failed");
         }
     }
+
+    private IReadOnlyList<LibraryBackup> FindBackups(LibraryProblem problem) => LibraryFile.Guard(problem, () =>
+        !Directory.Exists(paths.BackupsFolder)
+            ? []
+            : Directory.EnumerateFiles(paths.BackupsFolder)
+                .Select(ToBackup)
+                .OfType<LibraryBackup>()
+                .OrderByDescending(backup => backup.TakenAt)
+                .ToArray());
 
     private string BackupFile(DateTimeOffset takenAt) => Path.Combine(
         paths.BackupsFolder,
@@ -245,8 +332,8 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
 
     private static Replacement ReadBackup(LibraryBackup backup)
     {
-        byte[] content = Io(() => File.ReadAllBytes(backup.File));
-        return new Replacement(content, Parse(content).Entries);
+        byte[] content = LibraryFile.Guard(LibraryProblem.CannotRead, () => File.ReadAllBytes(backup.File));
+        return new Replacement(content, LibraryFile.Parse(content).Entries);
     }
 
     // A damaged file is what backups are for, but valid JSON we do not know may be a newer Xbox app's library.
@@ -254,111 +341,11 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
     {
         try
         {
-            return Parse(current).Entries;
+            return LibraryFile.Parse(current).Entries;
         }
-        catch (LibraryException e) when (e.Problem is LibraryProblem.UnsupportedFormat && !IsJson(current))
+        catch (LibraryException e) when (e.Problem is LibraryProblem.UnsupportedFormat && LibraryFile.IsDamaged(current))
         {
             return [];
-        }
-    }
-
-    private static bool IsJson(byte[]? content)
-    {
-        try
-        {
-            using JsonDocument _ = JsonDocument.Parse(
-                Decode(content), new JsonDocumentOptions { MaxDepth = int.MaxValue });
-            return true;
-        }
-        catch (Exception e) when (e is JsonException or DecoderFallbackException)
-        {
-            return false;
-        }
-    }
-
-    private static LibraryDocument Parse(byte[]? content)
-    {
-        try
-        {
-            return LibraryDocument.Parse(Decode(content));
-        }
-        catch (DecoderFallbackException e)
-        {
-            throw new LibraryException(LibraryProblem.UnsupportedFormat, e);
-        }
-    }
-
-    private static string Decode(byte[]? content)
-    {
-        ReadOnlySpan<byte> bytes = content;
-        return StrictUtf8.GetString(bytes.StartsWith(Encoding.UTF8.Preamble) ? bytes[Encoding.UTF8.Preamble.Length..] : bytes);
-    }
-
-    private static byte[]? ReadFile(string file) => Io(() =>
-    {
-        try
-        {
-            using FileStream stream = new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using MemoryStream content = new();
-            stream.CopyTo(content);
-            return content.ToArray();
-        }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return null;
-        }
-    });
-
-    private void WriteFile(string target, byte[] content)
-    {
-        string folder = Path.GetDirectoryName(target)!;
-        string temp = Path.Combine(folder, $"xboxbridge-{Guid.NewGuid():N}.tmp");
-        try
-        {
-            Io(() =>
-            {
-                Directory.CreateDirectory(folder);
-                using (FileStream stream = new(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    stream.Write(content);
-                    stream.Flush(flushToDisk: true);
-                }
-
-                File.Move(temp, target, overwrite: true);
-                return true;
-            });
-        }
-        finally
-        {
-            DeleteTemp(temp);
-        }
-    }
-
-    private void DeleteTemp(string temp)
-    {
-        try
-        {
-            if (File.Exists(temp))
-            {
-                File.Delete(temp);
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            log.LogWarning("Could not delete a temporary file: {ErrorType}", e.GetType().Name);
-            log.LogDebug(e, "Deleting a temporary file failed");
-        }
-    }
-
-    private static T Io<T>(Func<T> action)
-    {
-        try
-        {
-            return action();
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new LibraryException(LibraryProblem.CannotWrite, e);
         }
     }
 }

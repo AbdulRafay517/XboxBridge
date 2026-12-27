@@ -78,6 +78,25 @@ public sealed class LibraryStoreTests
             new[] { _paths.ManifestFile },
             Directory.GetFileSystemEntries(Path.GetDirectoryName(_paths.ManifestFile)!));
 
+    private void RelaunchAfterWriting(int times)
+    {
+        _xbox.Relaunches = times;
+        _xbox.RelaunchWhen = () => File.Exists(_paths.ManifestFile)
+            && File.ReadAllText(_paths.ManifestFile).Contains(Portal.Title);
+    }
+
+    private void Damage(string? content)
+    {
+        if (content is null)
+        {
+            File.Delete(_paths.ManifestFile);
+        }
+        else
+        {
+            Write(content);
+        }
+    }
+
     private static async Task<LibraryException> AssertFails(LibraryProblem problem, Func<Task> action)
     {
         LibraryException e = await Assert.ThrowsExactlyAsync<LibraryException>(action);
@@ -313,7 +332,7 @@ public sealed class LibraryStoreTests
     public async Task Apply_XboxOverwritesOnce_RetriesAndSucceeds()
     {
         byte[] original = Write(Json(Old));
-        _xbox.Relaunches = 1;
+        RelaunchAfterWriting(1);
         _xbox.OnClose = count =>
         {
             if (count == 2)
@@ -334,7 +353,7 @@ public sealed class LibraryStoreTests
     public async Task Apply_XboxAlwaysOverwrites_ThrowsChangesLost()
     {
         byte[] original = Write(Json(Old));
-        _xbox.Relaunches = int.MaxValue;
+        RelaunchAfterWriting(int.MaxValue);
         _xbox.OnClose = _ => Write(original);
 
         await AssertFails(LibraryProblem.ChangesLost, () => Add(Portal));
@@ -345,7 +364,164 @@ public sealed class LibraryStoreTests
     }
 
     [TestMethod]
-    public async Task Apply_XboxLeavesUnreadableFile_ThrowsUnsupportedOnRetry()
+    public async Task Apply_XboxLeavesUnknownVersion_ThrowsUnsupportedOnRetry()
+    {
+        Write(Json(Old));
+        RelaunchAfterWriting(1);
+        _xbox.OnClose = count =>
+        {
+            if (count == 2)
+            {
+                Write(UnknownVersion);
+            }
+        };
+
+        await AssertFails(LibraryProblem.UnsupportedFormat, () => Add(Portal));
+
+        Assert.AreEqual(3, _xbox.CloseCount);
+        Assert.AreEqual(UnknownVersion, Encoding.UTF8.GetString(Manifest()));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Apply_ReopensOnlyIfItWasRunning(bool wasRunning)
+    {
+        Write(Json(Old));
+        _xbox.IsRunning = wasRunning;
+
+        await Add(Portal);
+
+        Assert.AreEqual(wasRunning ? 1 : 0, _xbox.OpenCount);
+    }
+
+    [TestMethod]
+    public async Task Apply_AppStartsBeforeTheFirstClose_Reopens()
+    {
+        _xbox.IsRunning = false;
+        _xbox.OnClose = _ => _xbox.IsRunning = true;
+
+        await Add(Portal);
+
+        AssertEntries(Portal);
+        Assert.AreEqual(1, _xbox.OpenCount);
+    }
+
+    [TestMethod]
+    public async Task Apply_AppStartsDuringTheWrite_Reopens()
+    {
+        _xbox.IsRunning = false;
+        RelaunchAfterWriting(1);
+
+        await Add(Portal);
+
+        AssertEntries(Portal);
+        Assert.AreEqual(2, _xbox.CloseCount);
+        Assert.AreEqual(1, _xbox.OpenCount);
+    }
+
+    [TestMethod]
+    public async Task Apply_RelaunchedAppWontClose_Fails()
+    {
+        Write(Json(Old));
+        RelaunchAfterWriting(1);
+        _xbox.OnClose = count => _xbox.Closes = count < 2;
+
+        await AssertFails(LibraryProblem.XboxAppWouldNotClose, () => Add(Portal));
+
+        Assert.AreEqual(0, _xbox.OpenCount);
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow(" \r\n")]
+    [DataRow(null)]
+    [DataRow(NotJson)]
+    public async Task Apply_DamagedByTheFirstClose_KeepsEarlierGames(string? damage)
+    {
+        byte[] original = Write(Json(Old, Other));
+        _xbox.OnClose = _ => Damage(damage);
+
+        await Add(Portal);
+
+        AssertEntries(Old, Other, Portal);
+        CollectionAssert.AreEqual(original, File.ReadAllBytes(Assert.ContainsSingle(_store.Backups()).File));
+        Assert.IsTrue(_log.Lines.Any(line => line.Level == LogLevel.Warning));
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow(null)]
+    [DataRow(NotJson)]
+    public async Task Apply_DamagedByClosingARelaunchedApp_KeepsEarlierGames(string? damage)
+    {
+        byte[] original = Write(Json(Old, Other));
+        RelaunchAfterWriting(1);
+        _xbox.OnClose = count =>
+        {
+            if (count == 2)
+            {
+                Damage(damage);
+            }
+        };
+
+        int runs = 0;
+        await _store.ApplyAsync(
+            document =>
+            {
+                runs++;
+                document.Add(Portal, Now);
+            },
+            default);
+
+        AssertEntries(Old, Other, Portal);
+        Assert.AreEqual(1, runs); // our own write is the last good copy, and it holds the change
+        CollectionAssert.AreEqual(original, File.ReadAllBytes(Assert.ContainsSingle(_store.Backups()).File));
+    }
+
+    [TestMethod]
+    public async Task Apply_DamagedAfterALaterValidRead_UsesTheLaterOne()
+    {
+        Write(Json(Old));
+        _xbox.Relaunches = 1;
+        _xbox.OnClose = count => Write(count == 1 ? Json(Old, Other) : "");
+
+        await Add(Portal);
+
+        AssertEntries(Old, Other, Portal);
+    }
+
+    [TestMethod]
+    public async Task Apply_DamagedAndCancelled_StillBacksUpTheGoodBytes()
+    {
+        byte[] original = Write(Json(Old));
+        using CancellationTokenSource cancel = new();
+        _xbox.OnClose = _ =>
+        {
+            Write("");
+            cancel.Cancel();
+        };
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => Add(Portal, cancel.Token));
+
+        CollectionAssert.AreEqual(original, File.ReadAllBytes(Assert.ContainsSingle(_store.Backups()).File));
+        Assert.AreEqual(1, _xbox.OpenCount);
+    }
+
+    [TestMethod]
+    public async Task Restore_DamagedByTheFirstClose_BacksUpTheGoodBytes()
+    {
+        byte[] original = Write(Json(Portal));
+        _xbox.OnClose = _ => Write("");
+
+        await _store.RestoreAsync(WriteBackup(Json(Old)), default);
+
+        AssertEntries(Old);
+        CollectionAssert.AreEqual(original, File.ReadAllBytes(Assert.ContainsSingle(_store.Backups()).File));
+    }
+
+    [TestMethod]
+    public async Task Apply_AppBackBeforeTheMove_StartsOver()
     {
         Write(Json(Old));
         _xbox.Relaunches = 1;
@@ -353,37 +529,97 @@ public sealed class LibraryStoreTests
         {
             if (count == 2)
             {
-                Write(NotJson);
+                CollectionAssert.AreEqual(Encoding.UTF8.GetBytes(Json(Old)), Manifest());
+                Write(Json(Old, Other));
             }
         };
 
-        await AssertFails(LibraryProblem.UnsupportedFormat, () => Add(Portal));
+        await Add(Portal);
 
-        Assert.AreEqual(3, _xbox.CloseCount);
-        Assert.AreEqual(NotJson, Encoding.UTF8.GetString(Manifest()));
+        AssertEntries(Old, Other, Portal);
+        Assert.AreEqual(2, _xbox.CloseCount);
+        AssertOnlyManifestInFolder();
     }
 
     [TestMethod]
-    [DataRow(true, false)]
-    [DataRow(true, true)]
-    [DataRow(false, false)]
-    [DataRow(false, true)]
-    public async Task Apply_ReopensOnlyIfItWasRunning(bool wasRunning, bool fails)
+    public async Task Apply_AppAlwaysBackBeforeTheMove_ChangesNothing()
+    {
+        byte[] original = Write(Json(Old));
+        _xbox.Relaunches = int.MaxValue;
+
+        await AssertFails(LibraryProblem.ChangesLost, () => Add(Portal));
+
+        CollectionAssert.AreEqual(original, Manifest());
+        Assert.AreEqual(2, _xbox.CloseCount);
+    }
+
+    [TestMethod]
+    public async Task Apply_FileChangesBeforeTheMove_StartsOver()
     {
         Write(Json(Old));
-        _xbox.IsRunning = wasRunning;
-        _xbox.Closes = !fails;
+        int runs = 0;
 
-        if (fails)
-        {
-            await AssertFails(LibraryProblem.XboxAppWouldNotClose, () => Add(Portal));
-        }
-        else
-        {
-            await Add(Portal);
-        }
+        await _store.ApplyAsync(
+            document =>
+            {
+                document.Add(Portal, Now);
+                if (++runs == 1)
+                {
+                    Write(Json(Old, Other));
+                }
+            },
+            default);
 
-        Assert.AreEqual(wasRunning ? 1 : 0, _xbox.OpenCount);
+        AssertEntries(Old, Other, Portal);
+        Assert.AreEqual(2, runs);
+        Assert.AreEqual(2, _xbox.CloseCount);
+    }
+
+    [TestMethod]
+    public async Task Apply_BriefLock_IsWaitedOut()
+    {
+        Write(Json(Old));
+        using FileStream locked = new(_paths.ManifestFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+        _time.OnDelay = count =>
+        {
+            if (count == 2)
+            {
+                locked.Dispose();
+            }
+        };
+
+        await Add(Portal);
+
+        AssertEntries(Old, Portal);
+        Assert.AreEqual(2, _time.DelayCount);
+        Assert.AreEqual(1, _xbox.CloseCount);
+    }
+
+    [TestMethod]
+    public async Task Apply_LongLock_GivesUpAfterFiveTries()
+    {
+        Write(Json(Old));
+        using FileStream locked = new(_paths.ManifestFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        await AssertFails(LibraryProblem.CannotWrite, () => Add(Portal));
+
+        Assert.AreEqual(4, _time.DelayCount);
+    }
+
+    [TestMethod]
+    public void Reads_ThatFail_SayCannotRead()
+    {
+        Write(Json(Old));
+        LibraryBackup backup = WriteBackup(Json(Old));
+        using FileStream locked = new(_paths.ManifestFile, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        foreach (Action read in (Action[])[
+            () => _store.Read(),
+            () => _store.Preview(backup),
+            () => _store.Preview(new LibraryBackup(Path.Combine(_root, "none"), Now))])
+        {
+            Assert.AreEqual(LibraryProblem.CannotRead, Assert.ThrowsExactly<LibraryException>(read).Problem);
+        }
     }
 
     [TestMethod]
@@ -419,7 +655,7 @@ public sealed class LibraryStoreTests
     public async Task Apply_EntriesReorderedByXboxApp_IsSuccess()
     {
         Write(Json(Old));
-        _xbox.Relaunches = 1;
+        RelaunchAfterWriting(1);
         _xbox.OnClose = count =>
         {
             if (count == 2)
@@ -468,7 +704,7 @@ public sealed class LibraryStoreTests
     {
         byte[] original = Write(Json(Old));
         using CancellationTokenSource cancel = new();
-        _xbox.Relaunches = 1;
+        RelaunchAfterWriting(1);
         _xbox.OnClose = count =>
         {
             if (count == 2)
@@ -503,7 +739,7 @@ public sealed class LibraryStoreTests
     {
         byte[] original = Write(Json(Old));
         _xbox.OpenFailure = new IOException(_root);
-        _xbox.Relaunches = int.MaxValue;
+        RelaunchAfterWriting(int.MaxValue);
         _xbox.OnClose = count => Write(count == 2 ? Encoding.UTF8.GetBytes(NotJson) : original);
 
         await AssertFails(LibraryProblem.ChangesLost, () => Add(Portal));
@@ -609,7 +845,18 @@ public sealed class LibraryStoreTests
     {
         public DateTimeOffset Now { get; set; }
 
+        public Action<int>? OnDelay { get; set; }
+
+        public int DelayCount { get; private set; }
+
         public override DateTimeOffset GetUtcNow() => Now;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            DelayCount++;
+            OnDelay?.Invoke(DelayCount);
+            return base.CreateTimer(callback, state, TimeSpan.Zero, period);
+        }
     }
 
     private sealed class ListLogger : ILogger<LibraryStore>
