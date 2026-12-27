@@ -103,7 +103,16 @@ public sealed class ReviewServiceTests
         LibraryEntry existing = new(Guid.NewGuid(), "Mine", Exe.ToUpperInvariant(), "", "");
 
         Assert.AreEqual(ReviewStatus.AlreadyAdded, (await Review(Game(isAmbiguous: true), existing)).Status);
-        Assert.AreEqual(ReviewStatus.Ready, (await Review(Game(), existing with { Arguments = "-other" })).Status);
+    }
+
+    [TestMethod]
+    public async Task ScannedGameWithArguments_IsAlreadyAddedOnlyWithTheSameOnes()
+    {
+        LibraryEntry existing = new(Guid.NewGuid(), "Mine", Exe, "-other", "");
+        ScannedGame game = Game() with { Arguments = "-this" };
+
+        Assert.AreEqual(ReviewStatus.Ready, (await Review(game, existing)).Status);
+        Assert.AreEqual(ReviewStatus.AlreadyAdded, (await Review(game, existing with { Arguments = "-this" })).Status);
     }
 
     [TestMethod]

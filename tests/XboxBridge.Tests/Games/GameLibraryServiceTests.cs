@@ -2,9 +2,11 @@ using System.Drawing;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using XboxBridge.Core.Abstractions;
+using XboxBridge.Core.Artwork.SteamGridDb;
 using XboxBridge.Core.Games;
 using XboxBridge.Core.Storage;
 using XboxBridge.Core.XboxLibrary;
+using XboxBridge.Tests.Artwork;
 using XboxBridge.Tests.XboxLibrary;
 
 namespace XboxBridge.Tests.Games;
@@ -63,6 +65,28 @@ public sealed class GameLibraryServiceTests
         LibraryEntry entry = new(Guid.NewGuid(), title, $@"D:\{title}\{title}.exe", "", $@"C:\{title}.png");
         await _library.ApplyAsync(document => document.Add(entry, DateTimeOffset.UnixEpoch), CancellationToken.None);
         return entry;
+    }
+
+    private Task<ReviewItem> Rescan(params string[] executables)
+    {
+        FakeHttp offline = new(_ => throw new HttpRequestException("offline"));
+        ReviewService review = new(
+            [], new SteamGridDbProvider(new HttpClient(offline), () => "test-key-123"), _state, NullLogger<ReviewService>.Instance);
+        ScannedGame game = new(
+            Path.GetDirectoryName(executables[0])!,
+            "Portal",
+            executables.Select((path, index) => new ExecutableCandidate(path, 90 - index)).ToArray(),
+            false);
+        return review.ReviewAsync(game, _library.Read().Entries, CancellationToken.None);
+    }
+
+    // The app comes back after the edit is written, and then does not close.
+    private void FailToCloseOnceSaved(string title)
+    {
+        int closes = _xbox.CloseCount;
+        _xbox.Relaunches = 1;
+        _xbox.RelaunchWhen = () => File.ReadAllText(_paths.ManifestFile).Contains(title);
+        _xbox.OnClose = count => _xbox.Closes = count == closes + 1;
     }
 
     // Reading still works; replacing the file does not.
@@ -296,6 +320,72 @@ public sealed class GameLibraryServiceTests
     }
 
     [TestMethod]
+    public async Task Add_CancelledWithOneCoverSaved_LeavesNothing()
+    {
+        using CancellationTokenSource stop = new();
+        _downloads.Endless.Add(Url("Doom"));
+        int imagesAtCancel = 0;
+        CallbackProgress progress = new(() =>
+        {
+            imagesAtCancel = Images().Length;
+            stop.Cancel();
+        });
+
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => _service.AddAsync([Draft("Portal"), Draft("Doom")], progress, stop.Token));
+
+        Assert.AreEqual(1, imagesAtCancel);
+        Assert.IsEmpty(Images());
+        Assert.IsEmpty(_state.Current.Owned);
+        Assert.IsEmpty(_library.Read().Entries);
+    }
+
+    [TestMethod]
+    public async Task Add_SameExecutableWithOtherArguments_IsAdded()
+    {
+        await Add(Draft("Portal"));
+
+        AddResult result = await Add(Draft("Portal") with { Title = "Portal windowed", Arguments = "-window" });
+
+        Assert.AreEqual(1, result.Added);
+        Assert.HasCount(2, _library.Read().Entries);
+    }
+
+    [TestMethod]
+    public async Task Rescan_AfterEditingArguments_IsAlreadyAdded()
+    {
+        GameDraft draft = Draft("Portal", link: 7);
+        await Add(draft);
+        await Edit(Entry("Portal").Id, draft with { Arguments = "-fast", SteamGridDbId = 8 });
+
+        ReviewItem item = await Rescan(draft.ExecutablePath);
+
+        Assert.AreEqual(ReviewStatus.AlreadyAdded, item.Status);
+        Assert.AreEqual(8, item.Draft.SteamGridDbId);
+    }
+
+    [TestMethod]
+    public async Task Rescan_AfterChoosingALowerRankedExecutable_IsAlreadyAdded()
+    {
+        GameDraft draft = Draft("Portal");
+        await Add(draft);
+
+        ReviewItem item = await Rescan(Path.Combine(_root, "Games", "Portal", "first.exe"), draft.ExecutablePath);
+
+        Assert.AreEqual(ReviewStatus.AlreadyAdded, item.Status);
+        Assert.AreEqual(draft.ExecutablePath, item.Draft.ExecutablePath);
+    }
+
+    [TestMethod]
+    public async Task Rescan_EntryAddedByHandWithArguments_IsAlreadyAdded()
+    {
+        LibraryEntry theirs = new(Guid.NewGuid(), "Theirs", Draft("Portal").ExecutablePath, "-window", "");
+        await _library.ApplyAsync(document => document.Add(theirs, DateTimeOffset.UnixEpoch), CancellationToken.None);
+
+        Assert.AreEqual(ReviewStatus.AlreadyAdded, (await Rescan(theirs.ExecutablePath)).Status);
+    }
+
+    [TestMethod]
     public async Task Add_CrashAfterWrite_StillOwned()
     {
         // The state file as it was when the library was about to be written.
@@ -385,6 +475,86 @@ public sealed class GameLibraryServiceTests
         }
 
         CollectionAssert.AreEqual(new[] { cover }, Images());
+    }
+
+    [TestMethod]
+    public async Task Edit_ToAnotherGamesExecutableAndArguments_IsRefused()
+    {
+        await Add(Draft("Portal", link: 7), Draft("Doom"));
+        byte[] before = File.ReadAllBytes(_paths.ManifestFile);
+        string[] images = Images();
+        AppState state = _state.Current;
+        GameDraft draft = Draft("Doom", new CoverChoice.ExecutableIcon(), 8) with { Title = "Portal" };
+
+        DuplicateGameException error =
+            await Assert.ThrowsExactlyAsync<DuplicateGameException>(() => Edit(Entry("Portal").Id, draft));
+
+        Assert.AreEqual("Doom", error.ExistingTitle);
+        CollectionAssert.AreEqual(before, File.ReadAllBytes(_paths.ManifestFile));
+        CollectionAssert.AreEqual(images, Images());
+        Assert.AreSame(state, _state.Current);
+        Assert.AreEqual(1, _xbox.CloseCount);
+    }
+
+    [TestMethod]
+    public async Task Edit_XboxAppSavesTheSameGameOnClosing_IsRefused()
+    {
+        await Add(Draft("Portal"));
+        Guid id = Entry("Portal").Id;
+        LibraryEntry theirs = new(Guid.NewGuid(), "Theirs", Draft("Doom").ExecutablePath, "", "");
+        _xbox.OnClose = _ =>
+        {
+            LibraryDocument document = _library.Read();
+            document.Add(theirs, DateTimeOffset.UnixEpoch);
+            File.WriteAllText(_paths.ManifestFile, document.ToJson());
+        };
+
+        await Assert.ThrowsExactlyAsync<DuplicateGameException>(
+            () => Edit(id, Draft("Doom", new CoverChoice.ExecutableIcon())));
+
+        Assert.HasCount(2, _library.Read().Entries);
+        Assert.IsNotNull(Entry("Portal"));
+        Assert.HasCount(1, Images());
+    }
+
+    [TestMethod]
+    public async Task Edit_FailsAfterSaving_RecordsTheLink()
+    {
+        await Add(Draft("Portal", link: 7));
+        FailToCloseOnceSaved("Renamed");
+        GameDraft draft = Draft("Portal", new CoverChoice.KeepCurrent(), 8) with { Title = "Renamed", Arguments = "-fast" };
+
+        LibraryException error = await Assert.ThrowsExactlyAsync<LibraryException>(() => Edit(Entry("Portal").Id, draft));
+
+        Assert.AreEqual(LibraryProblem.XboxAppWouldNotClose, error.Problem);
+        Assert.AreEqual(8, _service.List().Single(game => game.Entry.Title == "Renamed").SteamGridDbId);
+        Assert.AreEqual(GameKey.For(draft.ExecutablePath, "-fast"), _state.Current.Links.Single().Key);
+    }
+
+    [TestMethod]
+    public async Task Edit_FailsBeforeSaving_KeepsTheOldLink()
+    {
+        await Add(Draft("Portal", link: 7));
+        _xbox.Closes = false;
+
+        await Assert.ThrowsExactlyAsync<LibraryException>(
+            () => Edit(Entry("Portal").Id, Draft("Portal", new CoverChoice.KeepCurrent(), 8) with { Title = "Renamed" }));
+
+        Assert.AreEqual(7, _service.List().Single().SteamGridDbId);
+        Assert.AreEqual(7, _state.Current.Links.Single().Value);
+    }
+
+    [TestMethod]
+    public async Task Edit_OnlySavingStateFails_CountsAsDone()
+    {
+        await Add(Draft("Portal", link: 7));
+        using (new FileStream(Path.Combine(StateFolder, "state.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            await Edit(Entry("Portal").Id, Draft("Portal", new CoverChoice.KeepCurrent(), 8) with { Title = "Renamed" });
+        }
+
+        Assert.IsNotNull(Entry("Renamed"));
+        Assert.AreEqual(7, _service.List().Single().SteamGridDbId);
     }
 
     [TestMethod]
@@ -523,6 +693,11 @@ public sealed class GameLibraryServiceTests
         Assert.IsTrue(game.IsOurs);
         Assert.AreEqual(7, game.SteamGridDbId);
         Assert.IsTrue(File.Exists(game.Entry.ImagePath));
+    }
+
+    private sealed class CallbackProgress(Action onReport) : IProgress<int>
+    {
+        public void Report(int value) => onReport();
     }
 
     private sealed class SyncProgress(List<int> reports) : IProgress<int>

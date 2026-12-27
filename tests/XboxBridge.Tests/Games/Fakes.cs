@@ -42,6 +42,8 @@ internal sealed class FakeDownloader : IImageDownloader
 
     public Dictionary<Uri, byte[]> Images { get; } = [];
 
+    public HashSet<Uri> Endless { get; } = [];
+
     public TimeSpan Delay { get; set; }
 
     public int Count { get; private set; }
@@ -58,7 +60,7 @@ internal sealed class FakeDownloader : IImageDownloader
 
         try
         {
-            await Task.Delay(Delay, ct);
+            await Task.Delay(Endless.Contains(url) ? Timeout.InfiniteTimeSpan : Delay, ct);
             return Failures.TryGetValue(url, out Exception? failure)
                 ? throw failure
                 : Images.GetValueOrDefault(url) ?? TestImage.Solid(Color.Red);

@@ -14,7 +14,16 @@ internal static class GameLinks
         ? state with { Links = new Dictionary<string, long>(state.Links) { [KeyOf(draft)] = id } }
         : WithoutLink(state, KeyOf(draft));
 
-    public static AppState WithoutLink(AppState state, string key) => state.Links.ContainsKey(key)
+    // The old key goes, because the executable or arguments may have changed.
+    public static AppState WithEdit(AppState state, Guid id, string oldKey, GameDraft draft) =>
+        WithLink(WithoutLink(state, oldKey), draft) with
+        {
+            Owned = state.Owned
+                .Select(game => game.Id == id ? game with { SteamGridDbId = draft.SteamGridDbId } : game)
+                .ToArray(),
+        };
+
+    private static AppState WithoutLink(AppState state, string key) => state.Links.ContainsKey(key)
         ? state with { Links = state.Links.Where(link => link.Key != key).ToDictionary() }
         : state;
 }

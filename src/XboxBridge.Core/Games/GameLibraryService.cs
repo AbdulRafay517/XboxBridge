@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using XboxBridge.Core.Storage;
 using XboxBridge.Core.XboxLibrary;
 using static XboxBridge.Core.Games.GameLinks;
+using static XboxBridge.Core.Games.LibraryChanges;
 
 namespace XboxBridge.Core.Games;
 
@@ -22,7 +23,8 @@ public sealed class GameLibraryService(
             .ToArray();
     }
 
-    // Remembers the SteamGridDB game the user chose, or that they chose none, for the next scan.
+    // Remembers the SteamGridDB game the user chose, for the next scan. A draft without one forgets the saved link,
+    // so the next scan matches the game automatically again.
     public void SaveLink(GameDraft draft) => state.Update(current => WithLink(current, draft));
 
     public async Task<AddResult> AddAsync(
@@ -105,35 +107,13 @@ public sealed class GameLibraryService(
         }
     }
 
-    // Returns the games the library turned out to have already. May run twice and see its own earlier result.
-    private static HashSet<Guid> AddMissing(LibraryDocument document, IReadOnlyList<LibraryEntry> games, DateTimeOffset now)
-    {
-        IReadOnlyList<LibraryEntry> entries = document.Entries;
-        HashSet<Guid> ids = entries.Select(entry => entry.Id).ToHashSet();
-        HashSet<string> keys = entries.Select(KeyOf).ToHashSet();
-        HashSet<Guid> duplicates = [];
-        foreach (LibraryEntry entry in games.Where(entry => !ids.Contains(entry.Id)))
-        {
-            if (keys.Add(KeyOf(entry)))
-            {
-                document.Add(entry, now);
-            }
-            else
-            {
-                duplicates.Add(entry.Id);
-            }
-        }
-
-        return duplicates;
-    }
-
     private async Task EditOursAsync(Guid id, GameDraft draft, CancellationToken ct)
     {
         RequireOurs(id);
         library.RequireXboxApp();
-        if (ReadEntries() is { } entries && entries.All(entry => entry.Id != id))
+        if (ReadEntries() is { } entries)
         {
-            throw NoLongerThere();
+            FindEditable(entries, id, draft);
         }
 
         byte[]? cover = draft.Cover is CoverChoice.KeepCurrent
@@ -141,27 +121,70 @@ public sealed class GameLibraryService(
             : await covers.ComposeAsync(draft.Cover, draft.ExecutablePath, ct).ConfigureAwait(false);
         try
         {
-            LibraryEntry? before = null;
+            string oldKey = KeyOf(draft);
             string? image = cover is null ? null : covers.Save(id, cover);
-            await library.ApplyAsync(
-                document =>
-                {
-                    LibraryEntry current = document.Entries.FirstOrDefault(entry => entry.Id == id) ?? throw NoLongerThere();
-                    before ??= current;
-                    document.Update(EntryFor(id, draft, image ?? current.ImagePath));
-                },
-                ct).ConfigureAwait(false);
-
-            state.Update(current => WithLink(WithoutLink(current, KeyOf(before!)), draft) with
+            try
             {
-                Owned = current.Owned
-                    .Select(game => game.Id == id ? game with { SteamGridDbId = draft.SteamGridDbId } : game)
-                    .ToArray(),
-            });
+                await library.ApplyAsync(
+                    document =>
+                    {
+                        LibraryEntry current = FindEditable(document.Entries, id, draft);
+                        if (KeyOf(current) != KeyOf(draft))
+                        {
+                            oldKey = KeyOf(current); // a second run may see the edit itself
+                        }
+
+                        document.Update(EntryFor(id, draft, image ?? current.ImagePath));
+                    },
+                    ct).ConfigureAwait(false);
+            }
+            catch (LibraryException e) when (
+                e.Problem is LibraryProblem.ChangesLost or LibraryProblem.XboxAppWouldNotClose)
+            {
+                if (IsEditSaved(id, draft, image))
+                {
+                    RecordEdit(id, oldKey, draft);
+                }
+
+                throw;
+            }
+
+            RecordEdit(id, oldKey, draft);
         }
         finally
         {
             await CleanUpAsync([]).ConfigureAwait(false);
+        }
+    }
+
+    private bool IsEditSaved(Guid id, GameDraft draft, string? image)
+    {
+        try
+        {
+            return library.Read().Entries.Any(entry => entry.Id == id
+                && entry.Title == draft.Title
+                && KeyOf(entry) == KeyOf(draft)
+                && (image is null || entry.ImagePath == image));
+        }
+        catch (LibraryException e)
+        {
+            // Must not hide the error that brought us here.
+            log.LogDebug(e, "Could not check whether the edit was saved");
+            return false;
+        }
+    }
+
+    // The library already has the edit, so failing to record its link must not make it look undone.
+    private void RecordEdit(Guid id, string oldKey, GameDraft draft)
+    {
+        try
+        {
+            state.Update(current => WithEdit(current, id, oldKey, draft));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning("Could not save the link of an edited game: {ErrorType}", e.GetType().Name);
+            log.LogDebug(e, "Saving the link of an edited game failed");
         }
     }
 
@@ -252,8 +275,6 @@ public sealed class GameLibraryService(
         }
     }
 
-    private static InvalidOperationException NoLongerThere() => new("The game is no longer in the Xbox library.");
-
     private static void Validate(GameDraft draft)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(draft.Title);
@@ -262,7 +283,4 @@ public sealed class GameLibraryService(
             throw new ArgumentException("The executable needs a full path.", nameof(draft));
         }
     }
-
-    private static LibraryEntry EntryFor(Guid id, GameDraft draft, string image) =>
-        new(id, draft.Title, draft.ExecutablePath, draft.Arguments, image);
 }

@@ -26,3 +26,9 @@ public sealed record GameDraft(
 public sealed record ListedGame(LibraryEntry Entry, bool IsOurs, bool IsMissing, long? SteamGridDbId);
 
 public sealed record AddResult(int Added, IReadOnlyList<string> UsedIconInstead, IReadOnlyList<string> Skipped);
+
+public sealed class DuplicateGameException(string existingTitle)
+    : Exception("Another game in the Xbox library already uses this executable with these arguments.")
+{
+    public string ExistingTitle { get; } = existingTitle;
+}

@@ -33,15 +33,13 @@ public sealed class ReviewService(
     public async Task<ReviewItem> ReviewAsync(
         ScannedGame game, IReadOnlyList<LibraryEntry> existing, CancellationToken ct)
     {
-        IReadOnlyDictionary<string, long> links = state.Current.Links;
-
-        // A link also records which executable the user settled on.
-        string executable = game.Executables
-            .Select(candidate => candidate.Path)
-            .FirstOrDefault(path => links.ContainsKey(GameKey.For(path, game.Arguments)), game.Executables[0].Path);
-        string key = GameKey.For(executable, game.Arguments);
+        AppState saved = state.Current;
+        (LibraryEntry? added, OwnedGame? ours) = FindAdded(game, existing, saved.Owned);
+        string executable = ChooseExecutable(game, added, saved.Links);
         SearchTerm term = TermFor(game);
-        long? link = links.TryGetValue(key, out long linked) ? linked : null;
+        long? link = ours is not null ? ours.SteamGridDbId
+            : saved.Links.TryGetValue(GameKey.For(executable, game.Arguments), out long linked) ? linked
+            : null;
 
         Outcome outcome = new();
         Found found = link is { } id
@@ -56,9 +54,34 @@ public sealed class ReviewService(
             best is { Source: ArtSource.SteamGridDb } ? best.Id : null,
             found.Covers.Count > 0 ? new CoverChoice.Remote(found.Covers[0].Url) : new CoverChoice.ExecutableIcon());
 
-        bool isAdded = existing.Any(entry => GameKey.For(entry.ExecutablePath, entry.Arguments) == key);
         return new ReviewItem(
-            draft, StatusOf(isAdded, game.IsAmbiguous, found), found.Match, game, outcome.IsApiKeyRejected);
+            draft, StatusOf(added is not null, game.IsAmbiguous, found), found.Match, game, outcome.IsApiKeyRejected);
+    }
+
+    // A plain folder scan cannot know which executable or arguments the user settled on, so any entry that starts
+    // one of the game's executables counts. Our own entry comes first, because it knows its link.
+    private static (LibraryEntry? Entry, OwnedGame? Ours) FindAdded(
+        ScannedGame game, IReadOnlyList<LibraryEntry> existing, IReadOnlyList<OwnedGame> owned)
+    {
+        HashSet<string> keys = game.Executables
+            .Select(candidate => GameKey.For(candidate.Path, game.Arguments))
+            .ToHashSet();
+        return existing
+            .Where(entry => keys.Contains(GameKey.For(entry.ExecutablePath, game.Arguments.Length == 0 ? "" : entry.Arguments)))
+            .Select(entry => ((LibraryEntry?)entry, owned.FirstOrDefault(ours => ours.Id == entry.Id)))
+            .OrderByDescending(match => match.Item2 is not null)
+            .FirstOrDefault();
+    }
+
+    // The one in the library, else one the user linked, else the best guess.
+    private static string ChooseExecutable(
+        ScannedGame game, LibraryEntry? added, IReadOnlyDictionary<string, long> links)
+    {
+        string? addedKey = added is null ? null : GameKey.For(added.ExecutablePath, "");
+        string[] paths = game.Executables.Select(candidate => candidate.Path).ToArray();
+        return paths.FirstOrDefault(path => GameKey.For(path, "") == addedKey)
+            ?? paths.FirstOrDefault(path => links.ContainsKey(GameKey.For(path, game.Arguments)))
+            ?? paths[0];
     }
 
     // With no match at all there is nothing to check, only a cover to choose.
