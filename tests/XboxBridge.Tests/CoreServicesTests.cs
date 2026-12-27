@@ -29,4 +29,15 @@ public sealed class CoreServicesTests
             new[] { typeof(SteamGridDbProvider), typeof(SteamStoreProvider) },
             provider.GetServices<IArtProvider>().Select(art => art.GetType()).ToArray());
     }
+
+    // Without one, SteamGridDB skips the key check and accepts any key.
+    [TestMethod]
+    public void HttpClient_SaysItIsXboxBridge()
+    {
+        using ServiceProvider provider = new ServiceCollection().AddXboxBridgeCore().BuildServiceProvider();
+
+        string agent = provider.GetRequiredService<HttpClient>().DefaultRequestHeaders.UserAgent.ToString();
+
+        Assert.AreEqual($"XboxBridge/{typeof(CoreServices).Assembly.GetName().Version}", agent);
+    }
 }

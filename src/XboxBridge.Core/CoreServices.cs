@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using Microsoft.Extensions.DependencyInjection;
 using XboxBridge.Core.Abstractions;
 using XboxBridge.Core.Artwork;
@@ -32,6 +33,11 @@ public static class CoreServices
         .AddSingleton(_ => new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
         {
             Timeout = HttpTimeout,
+            // SteamGridDB skips the key check for requests without one, so a wrong key would look right.
+            DefaultRequestHeaders =
+            {
+                UserAgent = { new ProductInfoHeaderValue("XboxBridge", typeof(CoreServices).Assembly.GetName().Version!.ToString()) },
+            },
         })
         .AddSingleton<IImageDownloader>(provider =>
             new ImageDownloader(provider.GetRequiredService<HttpClient>(), HttpTimeout))
