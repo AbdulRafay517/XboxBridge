@@ -24,6 +24,10 @@ public sealed class TitleCleanerTests
     [DataRow("Pokémon", "pokémon")]
     [DataRow("Poke\u0301mon", "pokémon")]
     [DataRow("ペルソナ5", "ペルソナ5")]
+    [DataRow("𠮷野家", "𠮷野家")]
+    [DataRow("𠮷", "𠮷")]
+    [DataRow("हिन्दी!", "हिन्दी")]
+    [DataRow("ที่ นี่", "ที่นี่")]
     public void Normalise_KeepsLettersOfAnyScript(string input, string expected) =>
         Assert.AreEqual(expected, TitleCleaner.Normalise(input));
 }

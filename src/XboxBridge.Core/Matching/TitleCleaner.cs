@@ -39,7 +39,15 @@ public static partial class TitleCleaner
     }
 
     public static string Normalise(string title) =>
-        string.Concat(title.Normalize(NormalizationForm.FormC).ToLowerInvariant().Where(char.IsLetterOrDigit));
+        string.Concat(title.Normalize(NormalizationForm.FormC)
+            .EnumerateRunes()
+            .Where(IsTitleRune)
+            .Select(Rune.ToLowerInvariant));
+
+    // Combining marks carry the vowels in Hindi, Thai and others.
+    private static bool IsTitleRune(Rune rune) =>
+        Rune.IsLetterOrDigit(rune)
+        || Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark;
 
     internal static string RemoveBracketedYear(string title) => BracketedYear().Replace(title, " ");
 

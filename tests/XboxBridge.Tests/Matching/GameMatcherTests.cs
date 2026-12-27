@@ -58,6 +58,10 @@ public sealed class GameMatcherTests
         AssertDecision(new("Prey", null, false), 1, false, new GameMatch(ArtSource.Steam, 1, "Prey", null));
 
     [TestMethod]
+    public void SteamMatch_ConfirmedByFolderYear_IsConfident() =>
+        AssertDecision(MostWanted2005, 1, true, new GameMatch(ArtSource.Steam, 1, MostWanted, 2005));
+
+    [TestMethod]
     public void ExactMatch_IsPreferredOverEarlierResult() =>
         AssertDecision(new("Prey", null, false), 2, true, Grid(1, "Prey for the Gods"), Grid(2, "Prey"));
 

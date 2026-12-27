@@ -34,6 +34,9 @@ public sealed class ModuleBoundaryTests
     [DataRow("XboxBridge.Core/Abstractions/Bad.cs", "using Microsoft.UI.Xaml;")]
     [DataRow("XboxBridge.App/Features/Settings/Bad.xaml", "xmlns:f=\"using:XboxBridge.App.Features.MyGames\"")]
     [DataRow("XboxBridge.App/Features/MyGames/Bad.cs", "using XboxBridge.App.Features.AddGames;")]
+    [DataRow("XboxBridge.Core/Abstractions/Bad.cs", "using XboxBridge.Core.Storage;")]
+    [DataRow("XboxBridge.Core/Launchers/Bad.cs", "using XboxBridge.Core.XboxLibrary;")]
+    [DataRow("XboxBridge.Core/Matching/Bad.cs", "XboxBridge.Core.Launchers.Steam.Find();")]
     public void Checker_CatchesViolation(string file, string code) =>
         Assert.HasCount(1, ModuleRules.Violations(file, code).ToArray());
 
@@ -43,6 +46,7 @@ public sealed class ModuleBoundaryTests
     [DataRow("XboxBridge.Core/CoreServices.cs", "using XboxBridge.Core.Storage;")]
     [DataRow("XboxBridge.Core/XboxLibrary/Good.cs", "namespace XboxBridge.Core.XboxLibrary; class XboxApp;")]
     [DataRow("XboxBridge.App/Features/AddGames/Good.cs", "using XboxBridge.App.Features.GameForm;")]
+    [DataRow("XboxBridge.Core/Launchers/Good.cs", "namespace XboxBridge.Core.Launchers; using XboxBridge.Core.Abstractions;")]
     public void Checker_AllowsPermittedReference(string file, string code) =>
         Assert.IsEmpty(ModuleRules.Violations(file, code).ToArray());
 
@@ -60,8 +64,6 @@ public sealed class ModuleBoundaryTests
 
 internal static partial class ModuleRules
 {
-    private static readonly string[] Isolated = ["Sources", "Matching", "Artwork", "XboxLibrary", "Storage"];
-
     public static IEnumerable<string> Violations(string file, string code)
     {
         string[] parts = file.Split('/');
@@ -70,8 +72,9 @@ internal static partial class ModuleRules
         {
             // ponytail: text match, so a partial name without a using (XboxLibrary.LibraryStore) slips through; use Roslyn if that happens
             found = ModuleReference().Matches(code)
-                .Where(match => match.Groups["global"].Success
-                    || (Isolated.Contains(parts[1]) && match.Groups["module"].Value != parts[1]))
+                .Where(match => match.Groups["module"].Value is var module && module != "Abstractions"
+                    && (match.Groups["global"].Success
+                        || (parts[1] is not ("Games" or "CoreServices.cs") && module != parts[1])))
                 .Concat(AppReference().Matches(code));
         }
         else if (parts is [_, "Features", var feature, ..])
@@ -86,7 +89,7 @@ internal static partial class ModuleRules
         return found.Select(match => $"{file}: {match.Value}");
     }
 
-    [GeneratedRegex(@"(?:(?<global>\bglobal\s+)?\busing\s+(?:static\s+)?(?:global::)?(?:XboxBridge\.)?(?:Core\.)?|\b(?:XboxBridge\.)?Core\.)(?<module>Sources|Matching|Artwork|XboxLibrary|Storage|Games)\b")]
+    [GeneratedRegex(@"(?:(?<global>\bglobal\s+)?\busing\s+(?:static\s+)?)?(?:(?<![\w.])(?:global::)?(?:XboxBridge\.)?Core\.(?<module>\w+)|(?<=\busing\s+(?:static\s+)?)(?<module>Sources|Matching|Artwork|XboxLibrary|Storage|Games)\b)")]
     private static partial Regex ModuleReference();
 
     [GeneratedRegex(@"\b(?:XboxBridge\.App|Microsoft\.UI|Windows\.UI\.Xaml)\b")]
