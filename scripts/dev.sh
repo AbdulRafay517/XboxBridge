@@ -38,7 +38,7 @@ case ${1:-} in
         build_app
         # A Windows path to a folder: a debug build then keeps away from the real library and Xbox app.
         if [[ -n ${XBOXBRIDGE_TEST_ROOT:-} ]]; then
-            export WSLENV="XBOXBRIDGE_TEST_ROOT:${WSLENV:-}"
+            export WSLENV="XBOXBRIDGE_TEST_ROOT:XBOXBRIDGE_TEST_NO_XBOX_APP:${WSLENV:-}"
         fi
         dotnet.exe run --no-build --project "${app[@]}"
         ;;

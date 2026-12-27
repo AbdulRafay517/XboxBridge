@@ -27,6 +27,8 @@ public sealed class AddGamesViewModelTests
     private readonly LibraryPaths _paths;
     private readonly StateStore _state;
     private readonly LibraryStore _library;
+    private readonly FolderList _folders;
+    private readonly XboxAppState _xboxApp;
     private readonly AddGamesViewModel _view;
 
     public AddGamesViewModelTests()
@@ -36,6 +38,8 @@ public sealed class AddGamesViewModelTests
         _library = new LibraryStore(_paths, _xbox, TimeProvider.System, NullLogger<LibraryStore>.Instance);
         _state = new StateStore(Path.Combine(_root, "State"));
         SteamGridDbProvider links = new(new HttpClient(new FakeHttp(_ => throw new HttpRequestException("offline"))), () => null);
+        _folders = new FolderList(_state, Tell, NullLogger<FolderList>.Instance);
+        _xboxApp = new XboxAppState(_xbox, _library, _work, Tell, NullLogger<XboxAppState>.Instance);
         _view = new AddGamesViewModel(
             [_source],
             new ReviewService([_art], links, _state, NullLogger<ReviewService>.Instance),
@@ -46,19 +50,22 @@ public sealed class AddGamesViewModelTests
                 TimeProvider.System,
                 NullLogger<GameLibraryService>.Instance),
             _library,
-            _state,
+            _folders,
+            _xboxApp,
             _work,
-            notice =>
-            {
-                lock (_notices)
-                {
-                    _notices.Add(notice);
-                }
-            },
+            Tell,
             NullLogger<AddGamesViewModel>.Instance);
     }
 
     private Notice? LastNotice => _notices.LastOrDefault();
+
+    private void Tell(Notice? notice)
+    {
+        lock (_notices)
+        {
+            _notices.Add(notice);
+        }
+    }
 
     [TestCleanup]
     public void DeleteTree() => Directory.Delete(_root, true);
@@ -374,18 +381,23 @@ public sealed class AddGamesViewModelTests
     }
 
     [TestMethod]
-    public async Task Folders_AreSaved_WithoutRepeats_AndMissingOnesMarked()
+    public async Task XboxAppMissing_CanScanButNotAdd_UntilItIsThere()
     {
-        string missing = Path.Combine(_root, "missing");
-        await _view.AddFolderAsync(_root);
-        await _view.AddFolderAsync(_root.ToUpperInvariant() + @"\");
-        await _view.AddFolderAsync(missing);
+        _source.Games = [Game("Portal")];
+        await _folders.AddAsync(_root);
+        _xbox.IsInstalled = false;
+        await _xboxApp.RefreshAsync();
+        Assert.IsTrue(_view.CanScan);
+        await _view.ScanAsync();
+        Assert.IsFalse(_view.CanAdd);
+        List<string?> changed = [];
+        _view.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
 
-        CollectionAssert.AreEqual(new[] { new GameFolder(_root, false), new GameFolder(missing, true) }, _view.Folders.ToArray());
-        CollectionAssert.AreEqual(new[] { _root, missing }, _state.Current.Folders.ToArray());
+        _xbox.IsInstalled = true;
+        await _xboxApp.RefreshAsync();
 
-        await _view.RemoveFolderAsync(_root);
-        CollectionAssert.AreEqual(new[] { missing }, _state.Current.Folders.ToArray());
+        Assert.IsTrue(_view.CanAdd);
+        CollectionAssert.Contains(changed, nameof(_view.CanAdd));
     }
 
     [TestMethod]

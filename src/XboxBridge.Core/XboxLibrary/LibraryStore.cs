@@ -49,6 +49,8 @@ public sealed class LibraryStore(LibraryPaths paths, IXboxApp xbox, TimeProvider
 
     public IReadOnlyList<LibraryBackup> Backups() => FindBackups(LibraryProblem.CannotRead);
 
+    public IReadOnlyList<LibraryEntry> ReadEntries(LibraryBackup backup) => ReadBackup(backup).Entries;
+
     public RestorePreview Preview(LibraryBackup backup)
     {
         IReadOnlyList<LibraryEntry> restored = ReadBackup(backup).Entries;

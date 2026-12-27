@@ -12,6 +12,8 @@ internal static class Program
     private const int KeptLogFiles = 7;
     private static readonly TimeSpan RedirectTimeout = TimeSpan.FromSeconds(10);
 
+    public static string LogFolder { get; private set; } = "";
+
     [STAThread]
     private static void Main()
     {
@@ -25,11 +27,12 @@ internal static class Program
             dataFolder = testRoot;
         }
 #endif
+        LogFolder = Path.Combine(dataFolder, "logs");
         // The file is only created by the first message, so a second launch does not touch it.
         Log.Logger = new LoggerConfiguration()
             .WriteTo.File(
                 new CompactJsonFormatter(),
-                Path.Combine(dataFolder, "logs", "xboxbridge-.log"),
+                Path.Combine(LogFolder, "xboxbridge-.log"),
                 rollingInterval: RollingInterval.Day,
                 retainedFileCountLimit: KeptLogFiles)
             .CreateLogger();

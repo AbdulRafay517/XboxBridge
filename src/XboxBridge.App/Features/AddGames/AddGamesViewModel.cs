@@ -5,34 +5,54 @@ using Microsoft.Extensions.Logging;
 using XboxBridge.App.Shared;
 using XboxBridge.Core.Abstractions;
 using XboxBridge.Core.Games;
-using XboxBridge.Core.Storage;
 using XboxBridge.Core.XboxLibrary;
 
 namespace XboxBridge.App.Features.AddGames;
 
-public sealed record GameFolder(string Path, bool IsMissing);
-
 // Lives as long as the app, so the list is still there when the user comes back to the page.
-public sealed partial class AddGamesViewModel(
-    IEnumerable<IGameSource> sources,
-    ReviewService reviews,
-    GameLibraryService games,
-    LibraryStore library,
-    StateStore state,
-    LibraryWork libraryWork,
-    Notify notify,
-    ILogger<AddGamesViewModel> log) : ObservableObject
+public sealed partial class AddGamesViewModel : ObservableObject
 {
     private const int ReviewsAtOnce = 4;
+
+    private readonly IEnumerable<IGameSource> _sources;
+    private readonly ReviewService _reviews;
+    private readonly GameLibraryService _games;
+    private readonly LibraryStore _library;
+    private readonly XboxAppState _xboxApp;
+    private readonly LibraryWork _libraryWork;
+    private readonly Notify _notify;
+    private readonly ILogger<AddGamesViewModel> _log;
 
     private CancellationTokenSource? _work;
     private bool _hasToldAboutKey;
 
+    public AddGamesViewModel(
+        IEnumerable<IGameSource> sources,
+        ReviewService reviews,
+        GameLibraryService games,
+        LibraryStore library,
+        FolderList folders,
+        XboxAppState xboxApp,
+        LibraryWork libraryWork,
+        Notify notify,
+        ILogger<AddGamesViewModel> log)
+    {
+        _sources = sources;
+        _reviews = reviews;
+        _games = games;
+        _library = library;
+        _xboxApp = xboxApp;
+        _libraryWork = libraryWork;
+        _notify = notify;
+        _log = log;
+        Folders = folders;
+        folders.PropertyChanged += (_, _) => OnPropertyChanged(nameof(CanScan));
+        xboxApp.PropertyChanged += (_, _) => OnPropertyChanged(nameof(CanAdd));
+    }
+
     public ObservableCollection<GameRow> Rows { get; } = [];
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanScan), nameof(HasFolders))]
-    public partial IReadOnlyList<GameFolder> Folders { get; private set; } = [];
+    public FolderList Folders { get; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBusy), nameof(IsIdle), nameof(CanScan), nameof(CanAdd))]
@@ -74,47 +94,22 @@ public sealed partial class AddGamesViewModel(
 
     public bool IsNotAdding => !IsAdding;
 
-    public bool HasFolders => Folders.Count > 0;
-
     public bool HasRows => Rows.Count > 0;
 
-    public bool CanScan => HasFolders && IsIdle;
+    public bool CanScan => Folders.HasAny && IsIdle;
 
     public int SelectedCount => Rows.Count(row => row.IsSelected);
 
-    public bool CanAdd => IsIdle && SelectedCount > 0;
+    public bool CanAdd => IsIdle && SelectedCount > 0 && _xboxApp.IsFound;
 
     public string SelectedText => $"{SelectedCount} of {Rows.Count} selected";
 
     // Each time the page opens: folders and games may have come or gone meanwhile.
     public async Task LoadAsync()
     {
-        try
-        {
-            await ShowFoldersAsync();
-        }
-        catch (Exception e)
-        {
-            Report(e, "Reading the folder list");
-        }
-
+        await Folders.LoadAsync();
         await CompareWithLibraryAsync();
     }
-
-    public async Task AddFolderAsync(string path)
-    {
-        string folder = Path.TrimEndingDirectorySeparator(path);
-        if (Folders.Any(known => IsSame(known.Path, folder)))
-        {
-            notify(new Notice(NoticeKind.Info, "That folder is already in the list."));
-            return;
-        }
-
-        await ChangeFoldersAsync(folders => folders.Any(known => IsSame(known, folder)) ? folders : [.. folders, folder]);
-    }
-
-    public Task RemoveFolderAsync(string path) =>
-        ChangeFoldersAsync(folders => folders.Where(known => !IsSame(known, path)).ToArray());
 
     public async Task ScanAsync()
     {
@@ -123,17 +118,17 @@ public sealed partial class AddGamesViewModel(
             return;
         }
 
-        notify(null);
+        _notify(null);
         _hasToldAboutKey = false;
         using CancellationTokenSource work = new();
         IsScanning = true;
         Begin(work, "Finding games...");
         try
         {
-            await ShowFoldersAsync();
+            await Folders.LoadAsync();
             IReadOnlyList<LibraryEntry> existing = await ReadLibraryAsync(isWarning: true) ?? [];
             List<ScannedGame> found = [];
-            foreach (IGameSource source in sources)
+            foreach (IGameSource source in _sources)
             {
                 found.AddRange(await source.FindAsync(work.Token));
             }
@@ -142,7 +137,7 @@ public sealed partial class AddGamesViewModel(
             await ReviewAllAsync(existing, work.Token);
             if (Rows.Count == 0)
             {
-                notify(new Notice(NoticeKind.Info, "No games were found in these folders. You can add a game yourself instead."));
+                _notify(new Notice(NoticeKind.Info, "No games were found in these folders. You can add a game yourself instead."));
             }
         }
         catch (OperationCanceledException) when (work.IsCancellationRequested)
@@ -172,7 +167,7 @@ public sealed partial class AddGamesViewModel(
         }
     }
 
-    public Task AddAsync() => libraryWork.RunAsync(AddSelectedAsync, Cancel);
+    public Task AddAsync() => _libraryWork.RunAsync(AddSelectedAsync, Cancel);
 
     private async Task AddSelectedAsync()
     {
@@ -182,20 +177,20 @@ public sealed partial class AddGamesViewModel(
             return;
         }
 
-        notify(null);
+        _notify(null);
         using CancellationTokenSource work = new();
         IsAdding = true;
         Begin(work, "Preparing covers...");
         try
         {
             Progress<AddProgress> progress = new(ShowAddProgress);
-            AddResult result = await games.AddAsync(drafts, progress, work.Token);
+            AddResult result = await _games.AddAsync(drafts, progress, work.Token);
             await CompareWithLibraryAsync();
-            notify(Describe(result, drafts));
+            _notify(Describe(result, drafts));
         }
         catch (OperationCanceledException) when (work.IsCancellationRequested)
         {
-            notify(new Notice(NoticeKind.Info, "Stopped. No games were added."));
+            _notify(new Notice(NoticeKind.Info, "Stopped. No games were added."));
         }
         catch (Exception e)
         {
@@ -273,7 +268,7 @@ public sealed partial class AddGamesViewModel(
             await slots.WaitAsync(ct);
             try
             {
-                ReviewItem item = await Task.Run(() => reviews.ReviewAsync(row.Source!, existing, ct), ct);
+                ReviewItem item = await Task.Run(() => _reviews.ReviewAsync(row.Source!, existing, ct), ct);
                 row.Show(item);
                 TellAboutKeyOnce(item);
                 ProgressDone++;
@@ -317,10 +312,9 @@ public sealed partial class AddGamesViewModel(
 
     private void TellAboutKeyOnce(ReviewItem item)
     {
-        if (item.IsApiKeyRejected && !_hasToldAboutKey)
+        if (item.IsApiKeyRejected && !Interlocked.Exchange(ref _hasToldAboutKey, true))
         {
-            _hasToldAboutKey = true;
-            notify(new Notice(
+            _notify(new Notice(
                 NoticeKind.Warning,
                 "SteamGridDB did not accept your API key, so covers come from Steam. Check the key in Settings.",
                 NoticeAction.OpenSettings));
@@ -331,7 +325,7 @@ public sealed partial class AddGamesViewModel(
     {
         if (row.Status is ReviewStatus.AlreadyAdded)
         {
-            notify(new Notice(NoticeKind.Info, $"\u201C{row.Title}\u201D is already in your Xbox library with this exe and these arguments."));
+            _notify(new Notice(NoticeKind.Info, $"\u201C{row.Title}\u201D is already in your Xbox library with this exe and these arguments."));
         }
     }
 
@@ -364,32 +358,8 @@ public sealed partial class AddGamesViewModel(
             return new Notice(NoticeKind.Info, string.Join(" ", text));
         }
 
-        text.Add("If your Library looks empty, restart the Xbox app. Your games are safe.");
-        return new Notice(NoticeKind.Success, string.Join(" ", text), NoticeAction.RestartXboxApp);
+        return XboxAppNotes.Done(string.Join(" ", text));
     }
-
-    private async Task ChangeFoldersAsync(Func<IReadOnlyList<string>, IReadOnlyList<string>> change)
-    {
-        try
-        {
-            await Task.Run(() => state.Update(current => current with { Folders = change(current.Folders) }));
-            await ShowFoldersAsync();
-            if (state.IsReadOnly)
-            {
-                notify(new Notice(
-                    NoticeKind.Warning,
-                    "A newer version of XboxBridge saved your settings, so this change is forgotten when you close the app."));
-            }
-        }
-        catch (Exception e)
-        {
-            Report(e, "Saving the folder list");
-        }
-    }
-
-    private async Task ShowFoldersAsync() => Folders = await Task.Run(() => state.Current.Folders
-        .Select(folder => new GameFolder(folder, !Directory.Exists(folder)))
-        .ToArray());
 
     private async Task CompareWithLibraryAsync(bool isWarning = true)
     {
@@ -407,14 +377,14 @@ public sealed partial class AddGamesViewModel(
     {
         try
         {
-            return await Task.Run(() => library.Read().Entries);
+            return await Task.Run(() => _library.Read().Entries);
         }
         catch (LibraryException e)
         {
-            Log(e, "Reading the Xbox library");
+            _log.LogFailure(e, "Reading the Xbox library");
             if (isWarning)
             {
-                notify(new Notice(NoticeKind.Warning, ProblemMessages.Describe(e)));
+                _notify(new Notice(NoticeKind.Warning, ProblemMessages.Describe(e)));
             }
 
             return null;
@@ -423,27 +393,17 @@ public sealed partial class AddGamesViewModel(
 
     private void ShowRows(IReadOnlyList<GameRow> rows)
     {
-        // Rows already on screen stay, so adding one game does not move the list.
-        foreach (GameRow gone in Rows.Except(rows).ToArray())
+        foreach (GameRow gone in Rows.Except(rows))
         {
             gone.PropertyChanged -= Row_PropertyChanged;
-            Rows.Remove(gone);
         }
 
-        for (int index = 0; index < rows.Count; index++)
+        foreach (GameRow added in rows.Except(Rows))
         {
-            int now = Rows.IndexOf(rows[index]);
-            if (now < 0)
-            {
-                rows[index].PropertyChanged += Row_PropertyChanged;
-                Rows.Insert(index, rows[index]);
-            }
-            else if (now != index)
-            {
-                Rows.Move(now, index);
-            }
+            added.PropertyChanged += Row_PropertyChanged;
         }
 
+        Rows.ShowOnly(rows);
         SelectionChanged();
     }
 
@@ -484,15 +444,8 @@ public sealed partial class AddGamesViewModel(
 
     private void Report(Exception e, string action)
     {
-        Log(e, action);
-        notify(new Notice(NoticeKind.Error, ProblemMessages.Describe(e)));
-    }
-
-    // Messages may hold paths, so they stay at Debug.
-    private void Log(Exception e, string action)
-    {
-        log.LogWarning("{Action} failed: {ErrorType}", action, e.GetType().Name);
-        log.LogDebug(e, "{Action} failed", action);
+        _log.LogFailure(e, action);
+        _notify(new Notice(NoticeKind.Error, ProblemMessages.Describe(e)));
     }
 
     private static bool IsSame(string first, string second) => first.Equals(second, StringComparison.OrdinalIgnoreCase);

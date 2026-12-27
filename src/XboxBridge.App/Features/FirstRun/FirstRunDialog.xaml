@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentDialog
+    x:Class="XboxBridge.App.Features.FirstRun.FirstRunDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:shared="using:XboxBridge.App.Shared"
+    Title="Where are your games?"
+    Closed="Dialog_Closed"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="False"
+    Opened="Dialog_Opened"
+    PrimaryButtonClick="Primary_Click"
+    PrimaryButtonText="Next"
+    SecondaryButtonClick="Skip_Click"
+    SecondaryButtonText="Skip"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <Grid MinWidth="440">
+        <StackPanel x:Name="FolderStep" Spacing="12">
+            <TextBlock Text="XboxBridge adds your PC games to the Xbox app, with covers. Choose the folder that holds them, with one folder for each game inside." TextWrapping="Wrap" />
+            <Button
+                x:Name="ChooseButton"
+                AccessKey="F"
+                Click="ChooseFolder_Click"
+                Content="Choose a folder" />
+            <shared:FolderListView />
+        </StackPanel>
+        <StackPanel
+            x:Name="KeyStep"
+            Spacing="12"
+            Visibility="Collapsed">
+            <TextBlock Text="A free SteamGridDB key gives better covers and matches. Sign in there, copy your API key and paste it here. You can also do this later in Settings; until then, covers come from Steam." TextWrapping="Wrap" />
+            <shared:ApiKeyBox
+                x:Name="KeyBox"
+                IsWhole="False"
+                Typed="KeyBox_Typed" />
+        </StackPanel>
+    </Grid>
+</ContentDialog>

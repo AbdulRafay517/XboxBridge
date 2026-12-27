@@ -11,7 +11,8 @@ public sealed record AppState(
     IReadOnlyList<string> Folders,
     string? ProtectedApiKey,
     IReadOnlyList<OwnedGame> Owned,
-    IReadOnlyDictionary<string, long> Links);
+    IReadOnlyDictionary<string, long> Links,
+    bool IsFirstRunDone = false);
 
 // Tests pass their own wait, so that they need not sleep.
 public sealed class StateStore(string folder, Action<TimeSpan>? wait = null)

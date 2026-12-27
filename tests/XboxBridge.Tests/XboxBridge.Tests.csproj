@@ -18,6 +18,17 @@
     <Compile Include="..\..\src\XboxBridge.App\Shared\LibraryWork.cs" Link="App\LibraryWork.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Shared\Notice.cs" Link="App\Notice.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Shared\ProblemMessages.cs" Link="App\ProblemMessages.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Shared\FolderList.cs" Link="App\FolderList.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Shared\ListExtensions.cs" Link="App\ListExtensions.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Shared\LogExtensions.cs" Link="App\LogExtensions.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Shared\SteamGridDbKey.cs" Link="App\SteamGridDbKey.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Shared\XboxAppNotes.cs" Link="App\XboxAppNotes.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Shared\XboxAppState.cs" Link="App\XboxAppState.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\MyGames\MyGameRow.cs" Link="App\MyGameRow.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\MyGames\MyGamesViewModel.cs" Link="App\MyGamesViewModel.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\Settings\BackupRow.cs" Link="App\BackupRow.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\Settings\SettingsViewModel.cs" Link="App\SettingsViewModel.cs" />
+    <Compile Include="..\..\src\XboxBridge.App\Features\FirstRun\FirstRunViewModel.cs" Link="App\FirstRunViewModel.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Features\AddGames\GameRow.cs" Link="App\GameRow.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Features\AddGames\AddGamesViewModel.cs" Link="App\AddGamesViewModel.cs" />
     <Compile Include="..\..\src\XboxBridge.App\Features\GameForm\ArtFinder.cs" Link="App\ArtFinder.cs" />

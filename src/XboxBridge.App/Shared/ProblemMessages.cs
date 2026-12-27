@@ -15,6 +15,7 @@ public static class ProblemMessages
         LibraryException library => Describe(library.Problem),
         DuplicateGameException duplicate =>
             $"\u201C{duplicate.ExistingTitle}\u201D already uses this program with these arguments. Change the arguments, or edit that game instead.",
+        GameGoneException => "That game is no longer in the Xbox library, so there is nothing to change.",
         StateReadOnlyException =>
             "A newer version of XboxBridge saved your settings, so this version cannot add games. Install the newest version.",
         InvalidApiKeyException => "SteamGridDB did not accept your API key. Check the key in Settings.",

@@ -90,59 +90,8 @@
             <ListView.Header>
                 <StackPanel Padding="4,0,4,12" Spacing="4">
                     <Grid x:Name="MessageGrid" />
-                            <ItemsControl
-                        AutomationProperties.Name="Games folders"
-                        IsEnabled="{x:Bind ViewModel.IsNotAdding, Mode=OneWay}"
-                        IsTabStop="False"
-                        ItemsSource="{x:Bind ViewModel.Folders, Mode=OneWay}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="local:GameFolder">
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <FontIcon
-                                        AutomationProperties.AccessibilityView="Raw"
-                                        FontSize="16"
-                                        Glyph="&#xE8B7;" />
-                                    <TextBlock
-                                        Grid.Column="1"
-                                        MaxWidth="440"
-                                        VerticalAlignment="Center"
-                                        Text="{x:Bind Path}"
-                                        TextTrimming="CharacterEllipsis"
-                                        ToolTipService.ToolTip="{x:Bind Path}" />
-                                    <StackPanel
-                                        Grid.Column="2"
-                                        Orientation="Horizontal"
-                                        Spacing="4"
-                                        Visibility="{x:Bind IsMissing}">
-                                        <FontIcon
-                                            AutomationProperties.AccessibilityView="Raw"
-                                            FontSize="14"
-                                            Foreground="{ThemeResource SystemFillColorCautionBrush}"
-                                            Glyph="&#xE7BA;" />
-                                        <TextBlock VerticalAlignment="Center" Text="Folder is missing" />
-                                    </StackPanel>
-                                    <Button
-                                        Grid.Column="3"
-                                        Width="32"
-                                        Height="32"
-                                        Padding="0"
-                                        AutomationProperties.Name="{x:Bind local:AddGamesPage.RemoveName(Path)}"
-                                        Click="RemoveFolder_Click"
-                                        Style="{StaticResource SubtleButtonStyle}"
-                                        Tag="{x:Bind Path}"
-                                        ToolTipService.ToolTip="Remove from the list">
-                                        <FontIcon FontSize="12" Glyph="&#xE711;" />
-                                    </Button>
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    <shared:XboxAppMissingBar />
+                    <shared:FolderListView IsEnabled="{x:Bind ViewModel.IsNotAdding, Mode=OneWay}" />
                     <StackPanel
                         MaxWidth="420"
                         Margin="0,48,0,24"
@@ -159,7 +108,7 @@
                             Text="No games here yet" />
                         <TextBlock
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="{x:Bind local:AddGamesPage.EmptyText(ViewModel.HasFolders), Mode=OneWay}"
+                            Text="{x:Bind local:AddGamesPage.EmptyText(ViewModel.Folders.HasAny), Mode=OneWay}"
                             TextAlignment="Center"
                             TextWrapping="Wrap" />
                     </StackPanel>

@@ -1,14 +1,14 @@
 using System.Runtime.InteropServices;
-using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Graphics;
+using XboxBridge.App.Features.AddGames;
+using XboxBridge.App.Features.FirstRun;
 using XboxBridge.App.Features.Settings;
 using XboxBridge.App.Shared;
-using XboxBridge.Core.XboxLibrary;
 
 namespace XboxBridge.App.Shell;
 
@@ -21,20 +21,23 @@ public sealed partial class MainWindow : Window
 
     private readonly nint _handle;
     private readonly DispatcherQueueTimer _successTimer;
-    private readonly LibraryStore _library;
     private readonly LibraryWork _work;
-    private readonly ILogger<MainWindow> _log;
+    private readonly XboxAppState _xboxApp;
+    private readonly FirstRunViewModel _firstRun;
+    private readonly AddGamesViewModel _addGames;
     private Panel _messagePlace;
     private Notice? _waiting;
     private bool _isClosing;
 
-    public MainWindow(LibraryStore library, LibraryWork work, ILogger<MainWindow> log)
+    public MainWindow(LibraryWork work, XboxAppState xboxApp, FirstRunViewModel firstRun, AddGamesViewModel addGames)
     {
-        _library = library;
         _work = work;
-        _log = log;
+        _xboxApp = xboxApp;
+        _firstRun = firstRun;
+        _addGames = addGames;
         InitializeComponent();
         _messagePlace = WindowMessagePlace;
+        Activated += Window_Activated;
         AppWindow.Closing += AppWindow_Closing;
         _handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
         _successTimer = DispatcherQueue.CreateTimer();
@@ -145,17 +148,7 @@ public sealed partial class MainWindow : Window
     private async void RestartXboxApp_Click(object sender, RoutedEventArgs e)
     {
         ((Button)sender).IsEnabled = false;
-        try
-        {
-            await _work.RunAsync(() => Task.Run(() => _library.RestartXboxAppAsync(CancellationToken.None)));
-            Show(new Notice(NoticeKind.Success, "The Xbox app was restarted."));
-        }
-        catch (Exception error)
-        {
-            _log.LogWarning("Restarting the Xbox app failed: {ErrorType}", error.GetType().Name);
-            _log.LogDebug(error, "Restarting the Xbox app failed");
-            Show(new Notice(NoticeKind.Error, ProblemMessages.Describe(error)));
-        }
+        await _xboxApp.RestartAsync();
     }
 
     private void MessageBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
@@ -228,9 +221,37 @@ public sealed partial class MainWindow : Window
         return new SizeInt32(size.Width * dpi / DefaultDpi, size.Height * dpi / DefaultDpi);
     }
 
-    // The window may move to a screen with another scale.
-    private void Root_Loaded(object sender, RoutedEventArgs e) =>
-        ((FrameworkElement)sender).XamlRoot.Changed += (_, _) => SetMinimumSize();
+    private async void Root_Loaded(object sender, RoutedEventArgs e)
+    {
+        XamlRoot root = ((FrameworkElement)sender).XamlRoot;
+        // The window may move to a screen with another scale.
+        root.Changed += (_, _) => SetMinimumSize();
+        await WelcomeAsync(root);
+    }
+
+    private async Task WelcomeAsync(XamlRoot root)
+    {
+        if (!await _firstRun.IsNeededAsync())
+        {
+            return;
+        }
+
+        await Dialogs.AskAsync(async () => await new FirstRunDialog(root).ShowAsync());
+        await _firstRun.FinishAsync();
+        if (_addGames.CanScan)
+        {
+            await _addGames.ScanAsync();
+        }
+    }
+
+    // The user may have installed the Xbox app meanwhile.
+    private async void Window_Activated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState is not WindowActivationState.Deactivated)
+        {
+            await _xboxApp.RefreshAsync();
+        }
+    }
 
     private void TitleBar_PaneToggleRequested(TitleBar sender, object args) =>
         Navigation.IsPaneOpen = !Navigation.IsPaneOpen;

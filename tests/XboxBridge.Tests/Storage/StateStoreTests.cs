@@ -217,4 +217,20 @@ public sealed class StateStoreTests
         Assert.HasCount(40, new StateStore(_folder).Current.Folders);
         Assert.AreEqual(40, (JsonNode.Parse(File.ReadAllText(_file))!["folders"] as JsonArray)!.Count);
     }
+
+    [TestMethod]
+    public void FirstRun_IsNotDone_InAFileFromBefore_AndIsRemembered()
+    {
+        Write("""{"version":1,"folders":["D:\\Games"],"protectedApiKey":null,"owned":[],"links":{}}""");
+        StateStore store = new(_folder);
+        Assert.IsFalse(store.Current.IsFirstRunDone);
+        Assert.HasCount(1, store.Current.Folders);
+
+        store.Update(state => state with { IsFirstRunDone = true });
+
+        AppState read = new StateStore(_folder).Current;
+        Assert.IsTrue(read.IsFirstRunDone);
+        Assert.AreEqual(1, read.Version);
+        Assert.HasCount(1, read.Folders);
+    }
 }

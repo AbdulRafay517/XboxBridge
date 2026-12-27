@@ -11,6 +11,11 @@ internal static class TestMode
     public static string? Root { get; } =
         Environment.GetEnvironmentVariable("XBOXBRIDGE_TEST_ROOT") is { Length: > 0 } root ? Path.GetFullPath(root) : null;
 
+    // Set XBOXBRIDGE_TEST_NO_XBOX_APP as well, to anything, to start without the Xbox app. Creating the folder XboxApp
+    // in the test root installs it.
+    private static readonly bool IsXboxAppMissing =
+        Environment.GetEnvironmentVariable("XBOXBRIDGE_TEST_NO_XBOX_APP") is { Length: > 0 };
+
     public static void AddTestMode(this IServiceCollection services)
     {
         if (Root is null)
@@ -29,7 +34,7 @@ internal static class TestMode
 
     private sealed class NoXboxApp : IXboxApp
     {
-        public bool IsInstalled => true;
+        public bool IsInstalled => !IsXboxAppMissing || Directory.Exists(Path.Combine(Root!, "XboxApp"));
 
         public bool IsRunning => false;
 

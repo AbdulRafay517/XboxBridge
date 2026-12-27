@@ -679,7 +679,7 @@ public sealed class GameLibraryServiceTests
         Assert.HasCount(2, _service.List());
 
         await Remove(portal);
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Edit(portal, Draft("Portal")));
+        await Assert.ThrowsExactlyAsync<GameGoneException>(() => Edit(portal, Draft("Portal")));
     }
 
     [TestMethod]

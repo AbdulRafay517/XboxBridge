@@ -900,6 +900,13 @@ public sealed class LibraryStoreTests
     }
 
     [TestMethod]
+    public void ReadEntries_ListsTheBackup_OrSaysItCannot()
+    {
+        Assert.AreEqual(Old, Assert.ContainsSingle(_store.ReadEntries(WriteBackup(Json(Old)))));
+        Assert.ThrowsExactly<LibraryException>(() => _store.ReadEntries(WriteBackup(NotJson)));
+    }
+
+    [TestMethod]
     public async Task Restore_BacksUpCurrentFirst()
     {
         byte[] current = Write(Json(Portal));

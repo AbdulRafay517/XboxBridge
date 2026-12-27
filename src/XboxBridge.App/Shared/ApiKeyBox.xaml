@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="XboxBridge.App.Shared.ApiKeyBox"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:XboxBridge.App.Shared"
+    IsTabStop="False">
+
+    <StackPanel Spacing="8">
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <PasswordBox
+                x:Name="KeyBox"
+                AutomationProperties.Name="API key"
+                Header="{x:Bind local:ApiKeyBox.HeaderFor(IsWhole)}"
+                IsEnabled="{x:Bind Key.CanSave, Mode=OneWay}"
+                KeyDown="KeyBox_KeyDown"
+                PasswordChanged="KeyBox_PasswordChanged"
+                PlaceholderText="{x:Bind local:ApiKeyBox.Placeholder(Key.HasKey), Mode=OneWay}" />
+            <Button
+                x:Name="SaveButton"
+                Grid.Column="1"
+                VerticalAlignment="Bottom"
+                AccessKey="S"
+                AutomationProperties.Name="Save the API key"
+                Click="Save_Click"
+                Content="Save"
+                IsEnabled="False"
+                Visibility="{x:Bind IsWhole}" />
+            <Button
+                x:Name="TestButton"
+                Grid.Column="2"
+                VerticalAlignment="Bottom"
+                AccessKey="T"
+                AutomationProperties.Name="Test the API key"
+                Click="Test_Click"
+                Content="Test"
+                IsEnabled="{x:Bind Key.HasKey, Mode=OneWay}" />
+            <Button
+                Grid.Column="3"
+                VerticalAlignment="Bottom"
+                AccessKey="D"
+                AutomationProperties.Name="Remove the API key"
+                Click="Remove_Click"
+                Content="Remove"
+                IsEnabled="{x:Bind Key.CanRemove, Mode=OneWay}"
+                Visibility="{x:Bind IsWhole}" />
+        </Grid>
+
+        <!-- Keeps its height, so nothing jumps while the key is tested. -->
+        <Grid MinHeight="20">
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind local:ApiKeyBox.StateText(Key.HasKey, Key.IsTesting), Mode=OneWay}"
+                Visibility="{x:Bind local:ApiKeyBox.VisibleWithout(Key.Result), Mode=OneWay}" />
+            <Grid ColumnSpacing="8" Visibility="{x:Bind local:ApiKeyBox.VisibleWith(Key.Result), Mode=OneWay}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <FontIcon
+                    VerticalAlignment="Top"
+                    AutomationProperties.AccessibilityView="Raw"
+                    FontSize="16"
+                    Glyph="{x:Bind local:ApiKeyBox.ResultGlyph(Key.Result), Mode=OneWay}" />
+                <TextBlock
+                    Grid.Column="1"
+                    AutomationProperties.LiveSetting="Polite"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind local:ApiKeyBox.ResultText(Key.Result), Mode=OneWay}" />
+            </Grid>
+        </Grid>
+
+        <HyperlinkButton
+            Padding="0,4"
+            AccessKey="K"
+            Click="GetKey_Click"
+            Content="Get a free key from SteamGridDB" />
+    </StackPanel>
+</UserControl>

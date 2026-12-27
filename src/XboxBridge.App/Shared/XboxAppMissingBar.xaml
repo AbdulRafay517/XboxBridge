@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="XboxBridge.App.Shared.XboxAppMissingBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+
+    <InfoBar
+        Title="The Xbox app was not found"
+        IsClosable="False"
+        IsOpen="{x:Bind XboxApp.IsMissing, Mode=OneWay}"
+        Message="Install it and open it once, then come back here. If you already have it, open it once."
+        Severity="Warning">
+        <InfoBar.ActionButton>
+            <Button
+                AccessKey="X"
+                Click="GetXboxApp_Click"
+                Content="Get the Xbox app" />
+        </InfoBar.ActionButton>
+    </InfoBar>
+</UserControl>

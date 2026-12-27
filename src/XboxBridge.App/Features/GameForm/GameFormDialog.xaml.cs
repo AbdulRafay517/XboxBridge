@@ -30,24 +30,35 @@ public sealed partial class GameFormDialog : ContentDialog
     private GameDraft? _saved;
     private bool _opensSettings;
 
-    private GameFormDialog(XamlRoot root, GameDraft? existing, IReadOnlyList<ExecutableCandidate> executables, string? currentImage)
+    private GameFormDialog(
+        XamlRoot root,
+        GameDraft? existing,
+        IReadOnlyList<ExecutableCandidate> executables,
+        string? currentImage,
+        Notice? message)
     {
-        ViewModel.Open(existing, executables, currentImage);
+        ViewModel.Open(existing, executables, currentImage, message);
         XamlRoot = root;
         InitializeComponent();
         Title = existing is null ? "Add a game" : "Edit game";
         PrimaryButtonText = existing is null ? "Add to list" : "Save";
         ShowExecutable();
+        ShowMessage(ViewModel.Message);
         Fit();
     }
 
     public GameFormViewModel ViewModel { get; } = App.Services.GetRequiredService<GameFormViewModel>();
 
-    // Null means cancelled. The current image is the cover file of a game that is already in the library.
+    // Null means cancelled. The current image is the cover file of a game that is already in the library, or empty if
+    // that has none. The message says why the form is open again.
     public static async Task<GameDraft?> ShowAsync(
-        XamlRoot root, GameDraft? existing, IReadOnlyList<ExecutableCandidate> executables, string? currentImage = null)
+        XamlRoot root,
+        GameDraft? existing,
+        IReadOnlyList<ExecutableCandidate> executables,
+        string? currentImage = null,
+        Notice? message = null)
     {
-        GameFormDialog dialog = new(root, existing, executables, currentImage);
+        GameFormDialog dialog = new(root, existing, executables, currentImage, message);
         await dialog.ShowAsync();
         if (dialog._opensSettings)
         {

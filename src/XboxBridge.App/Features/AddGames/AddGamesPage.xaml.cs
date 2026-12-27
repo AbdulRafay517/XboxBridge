@@ -12,8 +12,6 @@ namespace XboxBridge.App.Features.AddGames;
 
 public sealed partial class AddGamesPage : Page, IMessagePlace
 {
-    private bool _isAsking;
-
     public AddGamesPage()
     {
         InitializeComponent();
@@ -22,8 +20,6 @@ public sealed partial class AddGamesPage : Page, IMessagePlace
     public AddGamesViewModel ViewModel { get; } = App.Services.GetRequiredService<AddGamesViewModel>();
 
     public Panel MessagePlace => MessageGrid;
-
-    public static string RemoveName(string folder) => $"Remove {folder}";
 
     public static string SelectName(string title) => $"Select {title}";
 
@@ -55,69 +51,40 @@ public sealed partial class AddGamesPage : Page, IMessagePlace
         GameList.ItemsSource = null;
     }
 
-    private async void AddFolder_Click(object sender, RoutedEventArgs e) => await AskAsync(async () =>
+    private async void AddFolder_Click(object sender, RoutedEventArgs e)
     {
-        if (await Pickers.PickFolderAsync(XamlRoot) is { } folder)
+        if (await Dialogs.AskAsync(() => Pickers.PickFolderAsync(XamlRoot)) is { } folder)
         {
-            await ViewModel.AddFolderAsync(folder);
+            await ViewModel.Folders.AddAsync(folder);
         }
-    });
-
-    private async void RemoveFolder_Click(object sender, RoutedEventArgs e) =>
-        await ViewModel.RemoveFolderAsync((string)((FrameworkElement)sender).Tag);
+    }
 
     private async void Scan_Click() => await ViewModel.ScanAsync();
 
-    private async void AddGame_Click(object sender, RoutedEventArgs e) => await AskAsync(async () =>
+    private async void AddGame_Click(object sender, RoutedEventArgs e)
     {
-        if (await GameFormDialog.ShowAsync(XamlRoot, null, []) is { } draft)
+        if (await Dialogs.AskAsync(() => GameFormDialog.ShowAsync(XamlRoot, null, [])) is { } draft)
         {
             GameList.ScrollIntoView(await ViewModel.AddByHandAsync(draft));
         }
-    });
+    }
 
-    private async void Edit_Click(object sender, RoutedEventArgs e) => await AskAsync(async () =>
+    private async void Edit_Click(object sender, RoutedEventArgs e)
     {
         GameRow row = (GameRow)((FrameworkElement)sender).Tag;
-        if (await GameFormDialog.ShowAsync(XamlRoot, row.Draft, row.Source?.Executables ?? []) is { } draft)
+        if (await Dialogs.AskAsync(
+            () => GameFormDialog.ShowAsync(XamlRoot, row.Draft, row.Source?.Executables ?? [])) is { } draft)
         {
             await ViewModel.EditAsync(row, draft);
         }
-    });
+    }
 
-    private async void AddToXbox_Click(object sender, RoutedEventArgs e) => await AskAsync(async () =>
+    private async void AddToXbox_Click(object sender, RoutedEventArgs e)
     {
-        ContentDialog dialog = new()
-        {
-            XamlRoot = XamlRoot,
-            Title = ViewModel.SelectedCount == 1 ? "Add 1 game?" : $"Add {ViewModel.SelectedCount} games?",
-            Content = "The Xbox app will close and reopen. Finish any game you're playing first.",
-            PrimaryButtonText = "Add",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-        };
-        if (await dialog.ShowAsync() is ContentDialogResult.Primary)
+        string title = ViewModel.SelectedCount == 1 ? "Add 1 game?" : $"Add {ViewModel.SelectedCount} games?";
+        if (await Dialogs.ConfirmAsync(XamlRoot, title, XboxAppNotes.BeforeChange, "Add"))
         {
             await ViewModel.AddAsync();
-        }
-    });
-
-    // Only one dialog can be open: a quick second click must not try to open another.
-    private async Task AskAsync(Func<Task> ask)
-    {
-        if (_isAsking)
-        {
-            return;
-        }
-
-        _isAsking = true;
-        try
-        {
-            await ask();
-        }
-        finally
-        {
-            _isAsking = false;
         }
     }
 

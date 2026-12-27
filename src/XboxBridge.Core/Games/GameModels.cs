@@ -36,5 +36,8 @@ public sealed class DuplicateGameException(string existingTitle)
     public string ExistingTitle { get; } = existingTitle;
 }
 
+public sealed class GameGoneException()
+    : Exception("The game is no longer in the Xbox library.");
+
 public sealed class StateReadOnlyException()
     : Exception("A newer version of XboxBridge saved the settings, so new games could not be remembered.");

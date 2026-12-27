@@ -28,7 +28,7 @@ public sealed class SharedTests
     {
         Exception[] failures =
         [
-            new StateReadOnlyException(), new InvalidApiKeyException(), new InvalidImageException(),
+            new StateReadOnlyException(), new GameGoneException(), new InvalidApiKeyException(), new InvalidImageException(),
             new HttpRequestException(), new TaskCanceledException(), new TimeoutException(), new IOException(),
             new UnauthorizedAccessException(), new Win32Exception(2),
         ];

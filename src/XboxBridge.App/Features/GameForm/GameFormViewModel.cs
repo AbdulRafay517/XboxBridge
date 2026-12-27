@@ -27,6 +27,7 @@ public sealed partial class GameFormViewModel : ObservableObject
     private readonly GameResult _notLinked = new((GameMatch?)null);
 
     private readonly CancellationTokenSource _closing = new();
+    private bool _isInLibrary;
     private bool _isTitleTyped;
     private bool _isSuggesting;
     private bool _isSearchTyped;
@@ -129,8 +130,12 @@ public sealed partial class GameFormViewModel : ObservableObject
     public string OfferText => $"Use \u201C{OfferedTitle}\u201D as the title";
 
     // Fills the fields; LoadAsync does everything that takes time.
-    public void Open(GameDraft? existing, IReadOnlyList<ExecutableCandidate> executables, string? currentImage)
+    // The current image is the cover file of a game in the library, or empty if it has none.
+    public void Open(
+        GameDraft? existing, IReadOnlyList<ExecutableCandidate> executables, string? currentImage, Notice? message = null)
     {
+        Message = message;
+        _isInLibrary = currentImage is not null;
         Executables = executables.Select(candidate => candidate.Path).ToArray();
         if (existing is null)
         {
@@ -259,6 +264,11 @@ public sealed partial class GameFormViewModel : ObservableObject
         long? link = SelectedResult.Match is { Source: ArtSource.SteamGridDb } match ? match.Id : null;
         GameDraft draft = new(Title.Trim(), ExecutablePath, Arguments.Trim(), link, Covers.Cover);
         Message = null;
+        if (_isInLibrary)
+        {
+            return draft; // saving the game records its link, once the library has the change
+        }
+
         IsSaving = true;
         try
         {
@@ -338,7 +348,7 @@ public sealed partial class GameFormViewModel : ObservableObject
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Log(e, "Suggesting a title");
+            _log.LogFailure(e, "Suggesting a title");
             return null; // the user can type one
         }
     }
@@ -441,14 +451,7 @@ public sealed partial class GameFormViewModel : ObservableObject
 
     private void Report(Exception e, string action)
     {
-        Log(e, action);
+        _log.LogFailure(e, action);
         Message = new Notice(NoticeKind.Error, ProblemMessages.Describe(e));
-    }
-
-    // Messages may hold paths, so they stay at Debug.
-    private void Log(Exception e, string action)
-    {
-        _log.LogWarning("{Action} failed: {ErrorType}", action, e.GetType().Name);
-        _log.LogDebug(e, "{Action} failed", action);
     }
 }

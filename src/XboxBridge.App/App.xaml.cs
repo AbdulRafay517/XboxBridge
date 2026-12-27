@@ -2,7 +2,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Serilog;
 using XboxBridge.App.Features.AddGames;
+using XboxBridge.App.Features.FirstRun;
 using XboxBridge.App.Features.GameForm;
+using XboxBridge.App.Features.MyGames;
+using XboxBridge.App.Features.Settings;
 using XboxBridge.App.Shared;
 using XboxBridge.App.Shell;
 using XboxBridge.Core;
@@ -44,10 +47,17 @@ public partial class App : Application
             .AddLogging(logging => logging.AddSerilog())
             .AddXboxBridgeCore()
             .AddSingleton<MainWindow>()
-            .AddSingleton<Notify>(provider => provider.GetRequiredService<MainWindow>().Show)
+            // Looks up the window only when there is something to say, because the window itself needs these services.
+            .AddSingleton<Notify>(provider => notice => provider.GetRequiredService<MainWindow>().Show(notice))
             .AddSingleton<LibraryWork>()
             .AddSingleton<ImageLoader>()
+            .AddSingleton<FolderList>()
+            .AddSingleton<XboxAppState>()
+            .AddTransient<SteamGridDbKey>()
             .AddSingleton<AddGamesViewModel>()
+            .AddSingleton<MyGamesViewModel>()
+            .AddSingleton<SettingsViewModel>()
+            .AddSingleton<FirstRunViewModel>()
             .AddTransient<ArtFinder>()
             .AddTransient<GameFormViewModel>();
 #if DEBUG

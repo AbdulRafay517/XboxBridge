@@ -1,0 +1,260 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using XboxBridge.App.Features.MyGames;
+using XboxBridge.App.Shared;
+using XboxBridge.Core.Games;
+using XboxBridge.Core.XboxLibrary;
+using XboxBridge.Tests.Games;
+
+namespace XboxBridge.Tests.App;
+
+[TestClass]
+public sealed class MyGamesViewModelTests
+{
+    private const string Restart = "If your Library looks empty, restart the Xbox app. Your games are safe.";
+
+    private readonly AppFixture _app = new();
+    private readonly MyGamesViewModel _view;
+
+    public MyGamesViewModelTests() => _view = new MyGamesViewModel(
+        _app.Games, _app.State, _app.XboxApp, _app.Work, _app.Time, _app.Tell, NullLogger<MyGamesViewModel>.Instance);
+
+    [TestCleanup]
+    public void DeleteTree() => _app.Dispose();
+
+    private MyGameRow Row(string title) => _view.Rows.Single(row => row.Title == title);
+
+    private string[] Titles() => _view.Rows.Select(row => row.Title).ToArray();
+
+    [TestMethod]
+    public async Task Load_SortsByTitle_AndOnlyOursCanChange()
+    {
+        await _app.AddOursAsync("portal", "Braid");
+        await _app.AddTheirsAsync("Doom");
+        string exe = _app.Draft("Doom").ExecutablePath;
+        Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
+        File.WriteAllText(exe, "");
+
+        await _view.LoadAsync();
+
+        CollectionAssert.AreEqual(new[] { "Braid", "Doom", "portal" }, Titles());
+        Assert.IsTrue(Row("Braid") is { IsOurs: true, CanChange: true, IsMissing: true });
+        Assert.IsTrue(Row("Doom") is { IsOurs: false, CanChange: false, IsMissing: false });
+        Assert.AreEqual($"Doom, Added in the Xbox app, {exe}", Row("Doom").Summary);
+        Assert.StartsWith("Braid, Missing, ", Row("Braid").Summary);
+        Assert.IsFalse(_view.IsEmpty);
+        Assert.IsFalse(_view.HasFilter);
+    }
+
+    [TestMethod]
+    public async Task Filter_AppearsForALongList_AndMatchesPartOfTheTitle()
+    {
+        await _app.AddOursAsync(Enumerable.Range(1, 11).Select(number => $"Game {number}").ToArray());
+        await _view.LoadAsync();
+        Assert.IsTrue(_view.HasFilter);
+
+        _view.Filter = " game 1 ";
+        CollectionAssert.AreEquivalent(new[] { "Game 1", "Game 10", "Game 11" }, Titles());
+        Assert.IsFalse(_view.HasNoMatches);
+
+        _view.Filter = "zelda";
+        Assert.IsTrue(_view.HasNoMatches);
+        Assert.IsFalse(_view.IsEmpty);
+    }
+
+    [TestMethod]
+    public async Task Refresh_KeepsUnchangedRows_AndWaitsAFewSeconds()
+    {
+        await _app.AddOursAsync("Braid", "Portal");
+        await _view.LoadAsync();
+        MyGameRow braid = Row("Braid");
+        await _app.AddTheirsAsync("Doom");
+
+        await _view.RefreshIfOldAsync();
+        Assert.HasCount(2, _view.Rows);
+
+        _app.Time.Now += TimeSpan.FromSeconds(10);
+        await _view.RefreshIfOldAsync();
+        CollectionAssert.AreEqual(new[] { "Braid", "Doom", "Portal" }, Titles());
+        Assert.AreSame(braid, Row("Braid"));
+    }
+
+    [TestMethod]
+    [DataRow("""{"version":1,"provider":{"version":1,"enabled":false},"gameCache":{"version":1}}""", false)]
+    [DataRow("""{"version":2}""", true)]
+    public async Task LibraryProblem_IsShown_InsteadOfAnEmptyList(string library, bool needsUpdate)
+    {
+        await _app.AddOursAsync("Braid");
+        await _view.LoadAsync();
+        string good = File.ReadAllText(_app.Paths.ManifestFile);
+        _app.WriteLibrary(library);
+
+        await _view.LoadAsync();
+
+        Assert.IsTrue(_view.HasProblem);
+        Assert.AreNotEqual("", _view.ProblemText);
+        Assert.AreEqual(needsUpdate, _view.NeedsUpdate);
+        Assert.IsFalse(_view.IsEmpty);
+        Assert.IsEmpty(_view.Rows);
+
+        _app.WriteLibrary(good);
+        await _view.LoadAsync();
+        Assert.IsFalse(_view.HasProblem);
+        Assert.HasCount(1, _view.Rows);
+    }
+
+    [TestMethod]
+    public async Task LockedLibrary_IsShownAsAProblem()
+    {
+        _app.WriteLibrary("");
+        using FileStream locked = new(_app.Paths.ManifestFile, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        await _view.LoadAsync();
+
+        Assert.AreEqual(ProblemMessages.Describe(new LibraryException(LibraryProblem.CannotRead)), _view.ProblemText);
+    }
+
+    [TestMethod]
+    public async Task NoGames_IsEmpty_UnlessTheXboxAppIsMissing()
+    {
+        Assert.IsFalse(_view.IsEmpty); // not known yet
+        await _view.LoadAsync();
+        Assert.IsTrue(_view.IsEmpty);
+
+        _app.Xbox.IsInstalled = false;
+        await _app.XboxApp.RefreshAsync();
+        Assert.IsFalse(_view.IsEmpty);
+    }
+
+    [TestMethod]
+    public async Task XboxAppMissing_NothingCanChange()
+    {
+        await _app.AddOursAsync("Braid");
+        await _view.LoadAsync();
+
+        _app.Xbox.IsInstalled = false;
+        await _app.XboxApp.RefreshAsync();
+
+        Assert.IsFalse(Row("Braid").CanChange);
+    }
+
+    [TestMethod]
+    public async Task Edit_StartsFromTheEntry_KeepsTheCover_AndShowsTheChange()
+    {
+        await _app.AddOursAsync("Braid");
+        await _view.LoadAsync();
+        MyGameRow row = Row("Braid");
+        GameDraft draft = row.ToDraft();
+        Assert.AreEqual(_app.Draft("Braid") with { Cover = new CoverChoice.KeepCurrent() }, draft);
+        Assert.IsTrue(File.Exists(row.CoverFile));
+
+        Notice? problem = await _view.EditAsync(row, draft with { Title = "My Braid", SteamGridDbId = 7 });
+
+        Assert.IsNull(problem);
+        Assert.AreEqual(new Notice(NoticeKind.Success, $"Saved \u201CMy Braid\u201D. {Restart}", NoticeAction.RestartXboxApp), _app.LastNotice);
+        Assert.AreEqual(7L, Row("My Braid").ToDraft().SteamGridDbId);
+        Assert.AreEqual(row.CoverFile, Row("My Braid").CoverFile);
+        Assert.IsTrue(_view.IsIdle);
+    }
+
+    [TestMethod]
+    public async Task Edit_Fails_ReturnsWhy_SoTheFormCanReopen()
+    {
+        await _app.AddOursAsync("Braid", "Portal");
+        await _view.LoadAsync();
+        MyGameRow row = Row("Braid");
+        GameDraft draft = row.ToDraft();
+
+        Notice? duplicate = await _view.EditAsync(row, draft with { ExecutablePath = _app.Draft("Portal").ExecutablePath });
+        Assert.Contains("Portal", duplicate!.Text);
+
+        string broken = Path.Combine(_app.Root, "broken.png");
+        File.WriteAllText(broken, "no image");
+        Notice? image = await _view.EditAsync(row, draft with { Cover = new CoverChoice.LocalFile(broken) });
+        Assert.AreEqual(ProblemMessages.Describe(new Core.Abstractions.InvalidImageException()), image!.Text);
+
+        _app.Xbox.IsRunning = true;
+        _app.Xbox.Closes = false;
+        Notice? open = await _view.EditAsync(row, draft with { Title = "Other" });
+        Assert.AreEqual(ProblemMessages.Describe(new LibraryException(LibraryProblem.XboxAppWouldNotClose)), open!.Text);
+
+        CollectionAssert.AreEqual(new[] { "Braid", "Portal" }, Titles());
+        Assert.IsTrue(Row("Braid").CanChange);
+    }
+
+    [TestMethod]
+    public async Task Edit_GameIsGone_SaysSo_AndLeavesNothingToRetry()
+    {
+        await _app.AddOursAsync("Braid");
+        await _view.LoadAsync();
+        MyGameRow row = Row("Braid");
+        await _app.Library.ApplyAsync(document => document.Remove(row.Id), CancellationToken.None);
+
+        Notice? problem = await _view.EditAsync(row, row.ToDraft());
+
+        Assert.IsNull(problem);
+        Assert.AreEqual(new Notice(NoticeKind.Error, ProblemMessages.Describe(new GameGoneException())), _app.LastNotice);
+        Assert.IsTrue(_view.IsEmpty);
+        Assert.IsNull(_view.Find(row.Id));
+    }
+
+    [TestMethod]
+    public async Task Remove_TakesTheGameOut_AndRunsAsLibraryWork()
+    {
+        await _app.AddOursAsync("Braid", "Portal");
+        await _view.LoadAsync();
+        TaskCompletionSource closed = new();
+        _app.Xbox.CloseGate = closed.Task;
+
+        Task removing = _view.RemoveAsync(Row("Braid"));
+
+        Assert.IsTrue(_app.Work.IsRunning);
+        Assert.IsFalse(_view.IsIdle);
+        Assert.IsTrue(_view.Rows.All(row => !row.CanChange));
+        closed.SetResult();
+        await removing;
+        CollectionAssert.AreEqual(new[] { "Portal" }, Titles());
+        Assert.AreEqual(NoticeAction.RestartXboxApp, _app.LastNotice?.Action);
+        Assert.Contains("Removed \u201CBraid\u201D", _app.LastNotice!.Text);
+        Assert.IsTrue(Row("Portal").CanChange);
+    }
+
+    [TestMethod]
+    public async Task Remove_Fails_IsReported_AndTheGameStays()
+    {
+        await _app.AddOursAsync("Braid");
+        await _view.LoadAsync();
+        _app.Xbox.IsRunning = true;
+        _app.Xbox.Closes = false;
+
+        await _view.RemoveAsync(Row("Braid"));
+
+        Assert.AreEqual(NoticeKind.Error, _app.LastNotice?.Kind);
+        CollectionAssert.AreEqual(new[] { "Braid" }, Titles());
+    }
+
+    [TestMethod]
+    public async Task NewerState_IsExplained()
+    {
+        await _view.LoadAsync();
+        Assert.IsFalse(_view.IsStateReadOnly);
+        Directory.CreateDirectory(_app.StateFolder);
+        File.WriteAllText(Path.Combine(_app.StateFolder, "state.json"), """{"version":2}""");
+        MyGamesViewModel view = new(
+            new GameLibraryService(
+                _app.Library,
+                new Core.Storage.StateStore(_app.StateFolder),
+                new CoverStore(_app.Paths, new FakeDownloader(), NullLogger<CoverStore>.Instance),
+                _app.Time,
+                NullLogger<GameLibraryService>.Instance),
+            new Core.Storage.StateStore(_app.StateFolder),
+            _app.XboxApp,
+            _app.Work,
+            _app.Time,
+            _app.Tell,
+            NullLogger<MyGamesViewModel>.Instance);
+
+        await view.LoadAsync();
+
+        Assert.IsTrue(view.IsStateReadOnly);
+    }
+}

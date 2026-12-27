@@ -33,7 +33,7 @@ internal static class LibraryChanges
     public static LibraryEntry FindEditable(IReadOnlyList<LibraryEntry> entries, Guid id, GameDraft draft)
     {
         LibraryEntry current = entries.FirstOrDefault(entry => entry.Id == id)
-            ?? throw new InvalidOperationException("The game is no longer in the Xbox library.");
+            ?? throw new GameGoneException();
         if (KeyOf(current) == KeyOf(draft))
         {
             return current; // an existing duplicate must stay editable

@@ -68,8 +68,9 @@ public sealed partial class CoverPicker : ObservableObject
     public void Open(CoverChoice original, string executable, string? currentImage)
     {
         _executable = executable;
-        _currentImage = currentImage;
-        _original = original;
+        _currentImage = string.IsNullOrEmpty(currentImage) ? null : currentImage;
+        // After a failed edit the form opens with another choice, but the library still has its cover.
+        _original = _currentImage is null ? original : new CoverChoice.KeepCurrent();
         Cover = original;
         ShowTiles();
     }
@@ -242,7 +243,10 @@ public sealed partial class CoverPicker : ObservableObject
             .Distinct()
             .Where(choice => (choice is CoverChoice.WideArt) == isWide && tiles.TrueForAll(tile => tile.Choice != choice))
             .Select(choice => new CoverTile(
-                choice == _ownImage ? "Your image" : "Current cover", ImageOf(choice), choice, isWide));
+                choice == _ownImage ? "Your image" : choice == _original ? "Current cover" : "Chosen cover",
+                ImageOf(choice),
+                choice,
+                isWide));
         return [.. extra, .. tiles];
     }
 

@@ -469,7 +469,7 @@ public sealed class GameFormViewModelTests
             "icon" => new CoverChoice.ExecutableIcon(),
             _ => new CoverChoice.KeepCurrent(),
         };
-        GameFormViewModel form = await Open(Existing(link: 7, cover: original), image);
+        GameFormViewModel form = await Open(Existing(link: 7, cover: original), kind == "current" ? image : null);
         await form.Covers.ChooseAsync(Remote("a.png"));
 
         await form.ChooseResultAsync(Result(form, "Portal Stories"));
@@ -566,5 +566,32 @@ public sealed class GameFormViewModelTests
 
         public Task<IReadOnlyList<CoverOption>> LogosAsync(long gameId, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<CoverOption>>([]);
+    }
+
+    // It is recorded once the library has the edit, so a cancelled edit must leave no trace.
+    [TestMethod]
+    public async Task Edit_InTheLibrary_DoesNotSaveTheLinkItself()
+    {
+        GameFormViewModel form = await Open(Existing(cover: new CoverChoice.KeepCurrent()), "");
+        await form.ChooseResultAsync(Result(form, "Portal"));
+
+        Assert.AreEqual(7L, (await form.SaveAsync())?.SteamGridDbId);
+        Assert.IsEmpty(_state.Current.Links);
+    }
+
+    [TestMethod]
+    public async Task ReopenedAfterAFailedEdit_ShowsWhy_AndStillOffersTheCurrentCover()
+    {
+        string current = AddFile("current.png", TestImage.Solid(System.Drawing.Color.Blue));
+        Notice problem = new(NoticeKind.Error, "It failed.");
+        GameFormViewModel form = Create();
+
+        form.Open(Existing(link: 7, cover: Remote("b.png")), [], current, problem);
+        await form.LoadAsync();
+
+        Assert.AreEqual(problem, form.Message);
+        Assert.AreEqual(Remote("b.png"), form.Covers.Cover);
+        Assert.AreEqual(
+            new CoverChoice.KeepCurrent(), form.Covers.Tiles.Single(tile => tile.Name == "Current cover").Choice);
     }
 }
