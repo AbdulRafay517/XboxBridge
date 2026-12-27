@@ -49,11 +49,11 @@ The Xbox app closes and reopens. Finish any game you are playing first.
 
 Choose **Add a game**. Pick the game's program (`.exe`) and give it a title. You can search SteamGridDB to link it to the right game, or use your own image. Linking needs the free key. Without it, you still get Steam results and can use your own images.
 
-![The game form, with the program, title, cover and a preview](docs/images/form.png)
+![The game form, with the program, title, Library cover, Home picture and previews](docs/images/form.png)
 
-### Wide art
+### Pictures for the Library and Home
 
-The Xbox app keeps one picture for each added game. By default XboxBridge puts the cover in the middle of a wide picture. In the form you can choose **Wide art** instead, if the game has some. It fills the large panel on the Home page. Check the preview, because a logo can be hard to read.
+The Xbox app keeps one picture for each added game. XboxBridge puts two in that one file: the cover for the Library, and wide art for the large panel on Home. Choose each in the form, and check the previews, because a logo can be hard to read. Without wide art, Home shows the cover on a blurred background. For games you added with an older version, choose **Update pictures** in **My games**.
 
 ### Change or remove a game
 
@@ -77,6 +77,7 @@ Restart the Xbox app. Your games are safe. Use **Restart** in XboxBridge's **Set
 - No achievements, cloud saves or Store ownership.
 - Clicking an added game starts it at once. It has no page with a description.
 - No Steam, Epic, GOG or other launchers yet, and no emulator ROMs yet.
+- Showing two pictures relies on a kind of image file (SVG) that the Xbox app accepts but Microsoft does not document. If pictures stop showing after an Xbox app update, turn off **Different pictures in the Library and on Home** in **Settings**, then choose **Update pictures**.
 - XboxBridge edits a file that Microsoft does not document. If an Xbox app update changes its format, XboxBridge stops and changes nothing. Look for a newer version.
 
 ## Privacy
