@@ -15,6 +15,7 @@ public static class CoverComposer
     private const int MaxSide = 12000;
     private const long MaxPixels = 80_000_000;
     private const int ExifOrientation = 0x0112;
+    private const long JpegQuality = 90;
 
     private static readonly Color Plain = Color.FromArgb(32, 32, 32);
 
@@ -54,6 +55,28 @@ public static class CoverComposer
             }
         });
     }
+
+    public static bool IsJpeg(ReadOnlySpan<byte> image) => image.StartsWith<byte>([0xFF, 0xD8, 0xFF]);
+
+    // An image that is a JPEG already stays as it is, because saving it again would lose a little each time.
+    public static byte[] ToJpeg(byte[] image)
+    {
+        if (IsJpeg(image))
+        {
+            return image;
+        }
+
+        using Bitmap bitmap = Load(image);
+        using EncoderParameters settings = new(1);
+        settings.Param[0] = new EncoderParameter(Encoder.Quality, JpegQuality);
+        using MemoryStream jpeg = new();
+        bitmap.Save(jpeg, ImageCodecInfo.GetImageEncoders().First(codec => codec.FormatID == ImageFormat.Jpeg.Guid), settings);
+        return jpeg.ToArray();
+    }
+
+    public static byte[] ToPng(byte[] image) => IsJpeg(image)
+        ? Compose(graphics => DrawWhole(graphics, image))
+        : image;
 
     // This is the last fallback, so a program that cannot be read gets a plain image.
     private static Bitmap? ExtractIcon(string exePath)
@@ -200,6 +223,12 @@ public static class CoverComposer
         float width = Math.Min(size.Width, size.Height * (float)Width / Height);
         float height = width * Height / Width;
         return new RectangleF((size.Width - width) / 2, (size.Height - height) / 2, width, height);
+    }
+
+    private static void DrawWhole(Graphics graphics, byte[] image)
+    {
+        using Bitmap source = Load(image);
+        Draw(graphics, source, new Rectangle(0, 0, Width, Height), new RectangleF(PointF.Empty, source.Size));
     }
 
     private static Rectangle Centred(int side) => new((Width - side) / 2, (Height - side) / 2, side, side);
