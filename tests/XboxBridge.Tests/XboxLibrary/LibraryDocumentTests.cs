@@ -173,6 +173,88 @@ public sealed class LibraryDocumentTests
     }
 
     [TestMethod]
+    [DataRow("update")]
+    [DataRow("remove")]
+    public void UpdateAndRemove_FillMissingImagePathOnOtherEntries(string change)
+    {
+        LibraryDocument document = LibraryDocument.Parse(WithEntry(
+            """{"title":"Old"},"0f8fad5b-d9cb-469f-a165-70867728950e":{"title":"Target"}"""));
+
+        if (change == "update")
+        {
+            document.Update(NewEntry(NewId));
+        }
+        else
+        {
+            document.Remove(NewId);
+        }
+
+        Assert.AreEqual("""{"title":"Old","imagePath":""}""", Cache(document)[Id]!.ToJsonString());
+    }
+
+    [TestMethod]
+    public void ForwardSlashes_AreWrittenAsBackslashes()
+    {
+        LibraryDocument document = LibraryDocument.Parse(null);
+        document.Add(NewEntry(NewId) with { ExecutablePath = "D:/Games/Portal/portal.exe" }, AddedAt);
+
+        JsonNode added = Cache(document)[NewId.ToString()]!;
+        Assert.AreEqual(@"D:\Games\Portal\", (string?)added["installLocation"]);
+        Assert.AreEqual("portal.exe", (string?)added["executableName"]);
+
+        document.Update(NewEntry(NewId) with { ExecutablePath = @"E:\New/bin/p2.exe" });
+
+        JsonNode updated = Cache(document)[NewId.ToString()]!;
+        Assert.AreEqual(@"E:\New\bin\", (string?)updated["installLocation"]);
+        Assert.AreEqual("p2.exe", (string?)updated["executableName"]);
+    }
+
+    [TestMethod]
+    [DataRow("portal.exe")]
+    [DataRow("")]
+    public void PathWithoutFolder_IsRejectedAndNothingChanges(string path)
+    {
+        // The second entry lacks imagePath, so a half-done change would show.
+        string json = WithEntry("""{"title":"Old","installLocation":"C:\\\\Old\\\\","executableName":"a.exe"}""");
+        LibraryDocument document = LibraryDocument.Parse(json);
+
+        Assert.ThrowsExactly<ArgumentException>(() => document.Add(NewEntry(NewId) with { ExecutablePath = path }, AddedAt));
+        Assert.ThrowsExactly<ArgumentException>(() => document.Update(NewEntry(SampleId) with { ExecutablePath = path }));
+        Assert.AreEqual(json, document.ToJson());
+    }
+
+    // Not data rows: attributes store strings as UTF-8, which cannot hold half a surrogate pair.
+    [TestMethod]
+    public void Parse_RawHalfSurrogate_Throws()
+    {
+        LibraryException exception = Assert.ThrowsExactly<LibraryException>(() =>
+            LibraryDocument.Parse(Fixture.Replace("WATCH_DOGS\"", "\ud800\"", StringComparison.Ordinal)));
+
+        Assert.AreEqual(LibraryProblem.UnsupportedFormat, exception.Problem);
+    }
+
+    [TestMethod]
+    public void NewTextWithHalfSurrogate_IsRejectedAndNothingChanges()
+    {
+        LibraryDocument document = LibraryDocument.Parse(Fixture);
+        LibraryEntry[] bad =
+        [
+            NewEntry(SampleId) with { Title = "a\ud800" },
+            NewEntry(SampleId) with { ExecutablePath = "C:\\a\udc00\\b.exe" },
+            NewEntry(SampleId) with { Arguments = "\ud800" },
+            NewEntry(SampleId) with { ImagePath = "\udc00" },
+        ];
+
+        foreach (LibraryEntry entry in bad)
+        {
+            Assert.Throws<ArgumentException>(() => document.Add(entry with { Id = NewId }, AddedAt));
+            Assert.Throws<ArgumentException>(() => document.Update(entry));
+        }
+
+        Assert.AreEqual(Fixture, document.ToJson());
+    }
+
+    [TestMethod]
     [DataRow("""{"version":2,"provider":{"version":1,"enabled":true},"gameCache":{"version":1}}""")]
     [DataRow("""{"version":1,"provider":{"version":2,"enabled":true},"gameCache":{"version":1}}""")]
     [DataRow("""{"version":1,"provider":{"version":1,"enabled":true},"gameCache":{"version":2}}""")]

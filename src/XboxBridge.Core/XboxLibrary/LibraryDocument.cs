@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -22,6 +23,8 @@ public sealed partial class LibraryDocument
     private static readonly string[] KnownFields =
         [Id, AddedDate, ImagePath, Title, InstallLocation, ExecutableName, Arguments];
 
+    private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
+
     private static readonly JsonSerializerOptions Compact = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private readonly JsonObject _root;
@@ -40,9 +43,9 @@ public sealed partial class LibraryDocument
                 documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false });
             return Validate(root);
         }
-        catch (Exception e) when (e is JsonException or InvalidOperationException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException)
         {
-            // InvalidOperationException: a string holding half a surrogate pair, which cannot be read or written back.
+            // Half a surrogate pair: ArgumentException when raw, InvalidOperationException when escaped.
             throw new LibraryException(LibraryProblem.UnsupportedFormat, e);
         }
     }
@@ -54,14 +57,10 @@ public sealed partial class LibraryDocument
             throw new InvalidOperationException($"The library already has {entry.Id}.");
         }
 
-        // One entry without imagePath makes the Xbox app ignore the whole custom library.
-        foreach ((_, _, JsonObject other) in Games())
-        {
-            other.TryAdd(ImagePath, "");
-        }
-
-        string id = entry.Id.ToString("D");
+        RejectHalfSurrogates(entry);
         (string folder, string name) = Split(entry.ExecutablePath);
+        FillMissingImagePaths();
+        string id = entry.Id.ToString("D");
         _gameCache.Add(id, new JsonObject
         {
             [Id] = id,
@@ -77,20 +76,28 @@ public sealed partial class LibraryDocument
     public void Update(LibraryEntry entry)
     {
         JsonObject node = Find(entry.Id).Node;
-        node[Title] = entry.Title;
+        RejectHalfSurrogates(entry);
         // An unchanged path keeps the file's own split between folder and name.
-        if (Read(entry.Id, node).ExecutablePath != entry.ExecutablePath)
+        (string Folder, string Name)? moved =
+            Read(entry.Id, node).ExecutablePath == entry.ExecutablePath ? null : Split(entry.ExecutablePath);
+
+        node[Title] = entry.Title;
+        if (moved is var (folder, name))
         {
-            (string folder, string name) = Split(entry.ExecutablePath);
             node[InstallLocation] = folder;
             node[ExecutableName] = name;
         }
 
         node[Arguments] = entry.Arguments;
         node[ImagePath] = entry.ImagePath;
+        FillMissingImagePaths();
     }
 
-    public void Remove(Guid id) => _gameCache.Remove(Find(id).Key);
+    public void Remove(Guid id)
+    {
+        _gameCache.Remove(Find(id).Key);
+        FillMissingImagePaths();
+    }
 
     public string ToJson() =>
         // Even the relaxed encoder escapes emoji and some spaces; the Xbox app writes them as they are.
@@ -156,8 +163,32 @@ public sealed partial class LibraryDocument
 
     private static (string Folder, string Name) Split(string path)
     {
-        int cut = path.LastIndexOfAny(['\\', '/']) + 1;
+        path = path.Replace('/', '\\');
+        int cut = path.LastIndexOf('\\') + 1;
+        if (cut == 0)
+        {
+            throw new ArgumentException($"The executable path has no folder: '{path}'.", nameof(path));
+        }
+
         return (path[..cut], path[cut..]);
+    }
+
+    // The serializer would silently write U+FFFD for half a surrogate pair; the strict encoder throws an ArgumentException.
+    private static void RejectHalfSurrogates(LibraryEntry entry)
+    {
+        foreach (string text in (string[])[entry.Title, entry.ExecutablePath, entry.Arguments, entry.ImagePath])
+        {
+            StrictUtf8.GetByteCount(text);
+        }
+    }
+
+    // One entry without imagePath makes the Xbox app ignore the whole custom library.
+    private void FillMissingImagePaths()
+    {
+        foreach ((_, _, JsonObject game) in Games())
+        {
+            game.TryAdd(ImagePath, "");
+        }
     }
 
     private IEnumerable<(Guid Id, string Key, JsonObject Node)> Games()
